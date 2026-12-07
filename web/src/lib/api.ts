@@ -213,6 +213,7 @@ export type AuditKind =
   | "crafting"
   | "auction"
   | "rank_sync"
+  | "name_tag"
   | "audit"
   | "other";
 
@@ -326,6 +327,12 @@ export interface Announcement {
   updated_by: string | null;
   published_at: string | null;
   published_by: string | null;
+}
+
+/** The channel where drafts can be posted (Settings, Announcements), if the bot can see it. */
+export interface AnnouncementSandbox {
+  channel_id: string;
+  channel_name: string | null;
 }
 
 export interface AnnouncementVersion {
@@ -847,6 +854,42 @@ export interface AuctionHouses {
 export interface AuctionComparison {
   item: AuctionItem;
   houses: ({ house_id: number; quantity: number; listings: number; min_price: number | null; median_price: number | null })[];
+}
+
+// --- name tags (webapi/name_tags_api.py) ---------------------------------------------
+
+export interface NameTagEntry {
+  id: string;
+  name: string;
+  username: string;
+  avatar_url: string | null;
+  /** Their name after the change (their own name when the nickname is cleared). */
+  new_name: string;
+  /** The name was cut to fit Discord's 32 characters. */
+  shortened: boolean;
+  /** Why the bot can't rename them, or null. */
+  problem: string | null;
+}
+
+export interface NameTagsOverview {
+  problem: string | null;
+  tag: string;
+  role: { id: string; name: string } | null;
+  auto_add: boolean;
+  auto_remove: boolean;
+  can_manage_nicknames: boolean;
+  /** With the Regular role but without the tag (absent while `problem` is set). */
+  missing?: NameTagEntry[];
+  /** With the tag but without the Regular role. */
+  stale?: NameTagEntry[];
+  /** Regulars who already have the tag. */
+  tagged?: number;
+}
+
+export interface NameTagsRenameResult {
+  renamed: string[];
+  skipped: string[];
+  failed: { id: string; name: string | null; problem: string }[];
 }
 
 // --- rank sync (webapi/rank_sync_api.py) -----------------------------------------------

@@ -5,7 +5,12 @@ One data model shared by the two ways of working with announcements:
   - Discord: /announce posts a draft in the sandbox channel with Edit and
     Publish buttons (cogs/announcements.py).
   - The dashboard's announcement builder (webapi/announcements_api.py):
-    drafts that don't need a Discord message until they're published.
+    drafts that don't need a Discord message until they're published, but
+    can be posted in the sandbox channel too (`post_to_sandbox`), so they
+    can be read and edited there as well.
+
+Changes made in Discord are announced with `changed()` (listeners register
+with `on_change`), so open dashboard editors pick them up.
 
 An announcement is one row in the `announcements` table (db.py), linked to
 Discord by up to two message IDs: `sandbox_message_id` (its /announce
@@ -26,7 +31,7 @@ that are exactly `---`. Text follows Discord's own markdown.
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import discord
 
@@ -70,6 +75,23 @@ class Conflict(AnnouncementError):
     def __init__(self, current: dict):
         super().__init__("Someone else changed this announcement since you opened it.")
         self.current = current
+
+
+# name -> callback(announcement_id, deleted), e.g. the dashboard's live updates.
+_listeners: Dict[str, Callable[[int, bool], None]] = {}
+
+
+def on_change(name: str, callback: Callable[[int, bool], None]):
+    """Registers (or replaces) a listener for changes made outside the dashboard."""
+    _listeners[name] = callback
+
+
+def changed(announcement_id, deleted: bool = False):
+    for name, callback in list(_listeners.items()):
+        try:
+            callback(int(announcement_id), deleted)
+        except Exception:
+            log.exception("Announcement change listener %s failed", name)
 
 
 def _now() -> str:
@@ -326,6 +348,67 @@ def _sandbox_channel(bot):
     return bot.get_channel(int(channel_id)) if channel_id else None
 
 
+def sandbox_info(bot) -> Optional[dict]:
+    """The drafts channel as the dashboard shows it, or None if there's none the bot can see."""
+    channel = _sandbox_channel(bot)
+    if channel is None:
+        return None
+    return {"channel_id": str(channel.id), "channel_name": getattr(channel, "name", None)}
+
+
+async def post_to_sandbox(bot, announcement_id) -> dict:
+    """Posts a draft in the sandbox channel with Edit and Publish buttons, so
+    it can be read and edited there as well as on the dashboard. If it's
+    already there, it's refreshed instead; a deleted draft message is
+    posted again."""
+    record = get(announcement_id)
+    if record["status"] != "draft":
+        raise AnnouncementError("Only drafts can be shown in the drafts channel.")
+    check_publishable(record)
+    channel = _sandbox_channel(bot)
+    if channel is None:
+        raise AnnouncementError("No announcement drafts channel is set up, or the bot can't see it. "
+                                "Pick one in Settings, Announcements.")
+    perms = channel.permissions_for(channel.guild.me)
+    if not (perms.view_channel and perms.send_messages):
+        raise AnnouncementError(f"The bot can't post in #{channel.name}: give it View Channel and Send Messages there.")
+    if record.get("sandbox_message_id"):
+        try:
+            message = await channel.fetch_message(int(record["sandbox_message_id"]))
+            await message.edit(view=draft_view(record), allowed_mentions=discord.AllowedMentions.none())
+            return record
+        except discord.NotFound:
+            pass  # deleted in Discord: post it again
+        except discord.HTTPException as exc:
+            raise _discord_error(exc) from None
+    try:
+        # Never ping from a draft: mentions typed in the text show but don't notify.
+        message = await channel.send(view=draft_view(record), allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException as exc:
+        raise _discord_error(exc) from None
+    set_sandbox_message(record["id"], message.id)
+    return get(record["id"])
+
+
+async def remove_from_sandbox(bot, announcement_id) -> dict:
+    """Deletes a draft's message in the sandbox channel (the draft itself stays)."""
+    record = get(announcement_id)
+    if record["status"] != "draft":
+        raise AnnouncementError("A published announcement's draft message stays: its Edit button edits the "
+                                "published message.")
+    if record.get("sandbox_message_id"):
+        channel = _sandbox_channel(bot)
+        if channel is not None:
+            try:
+                await (await channel.fetch_message(int(record["sandbox_message_id"]))).delete()
+            except discord.NotFound:
+                pass
+            except discord.HTTPException as exc:
+                raise AnnouncementError(f"Couldn't delete the draft message: {exc.text or exc.status}") from None
+        set_sandbox_message(record["id"], None)
+    return get(record["id"])
+
+
 async def refresh_sandbox(bot, record: dict):
     """Keeps an announcement's /announce sandbox draft (if any) showing its
     current content and state. Best effort: a deleted draft is fine."""
@@ -337,7 +420,7 @@ async def refresh_sandbox(bot, record: dict):
     view = published_marker_view(record) if record["status"] == "published" else draft_view(record)
     try:
         message = await channel.fetch_message(int(record["sandbox_message_id"]))
-        await message.edit(view=view)
+        await message.edit(view=view, allowed_mentions=discord.AllowedMentions.none())
     except (discord.NotFound, discord.Forbidden):
         pass
     except discord.HTTPException:

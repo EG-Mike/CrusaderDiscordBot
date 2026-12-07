@@ -162,6 +162,10 @@ FEATURE_CRAFTING_ENABLED = True
 # sync page, and the members to promote posted in a channel). Needs the
 # roster.
 FEATURE_RANK_SYNC_ENABLED = True
+# cogs/name_tags.py: the Regular name tag ("<R> Moffel"): added when someone
+# gets REGULAR_ROLE_ID, removed when they lose it, and the dashboard's Name
+# tags page to fix existing names.
+FEATURE_NAME_TAGS_ENABLED = True
 # cogs/auction_prices.py: auction house prices from Blizzard (the Auction
 # prices page) and answers to "price [Item]" in the guild chat channel.
 FEATURE_AUCTION_PRICES_ENABLED = True
@@ -343,6 +347,17 @@ CRAFTING_SHOW_LOCKPICKING = True
 # and rank names are set on the dashboard's Rank sync page). Best a
 # moderator-only channel. Empty: not posted.
 RANK_SYNC_CHANNEL_ID = 0
+
+# --- Name tags (name_tags.py, cogs/name_tags.py) ---
+# Settings starting with NAME_TAG_ apply immediately (webapi/settings.py).
+# The tag put in front of the server nickname of members with the Regular
+# role (REGULAR_ROLE_ID), followed by a space: "<R> Moffel". Names starting
+# with it (any case) count as tagged. Empty: no tags.
+NAME_TAG_PREFIX = "<R>"
+# Add the tag when someone gets the Regular role.
+NAME_TAG_AUTO_ADD = True
+# Remove the tag when someone loses the Regular role.
+NAME_TAG_AUTO_REMOVE = True
 
 # --- Auction prices (auction_prices.py, cogs/auction_prices.py) ---
 # Settings starting with AUCTION_ apply immediately (webapi/settings.py).

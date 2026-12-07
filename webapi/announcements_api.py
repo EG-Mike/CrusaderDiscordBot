@@ -7,6 +7,8 @@ Dashboard API for the announcement builder (announcements.py).
   PUT    /api/announcements/{id}               save; a published one is edited in Discord too
   POST   /api/announcements/{id}/publish       post it to a channel
   POST   /api/announcements/{id}/duplicate     copy into a new draft
+  POST   /api/announcements/{id}/sandbox       also post the draft in the drafts channel (editable there too)
+  DELETE /api/announcements/{id}/sandbox       take the draft's message out of the drafts channel
   DELETE /api/announcements/{id}               delete (and its Discord messages)
   GET/POST /api/announcement-templates, PUT/DELETE /api/announcement-templates/{id}
 
@@ -97,7 +99,9 @@ async def get_announcement(request):
         record = service.get(_id(request))
     except service.AnnouncementError as exc:
         return _service_error(exc)
-    return json_response({"announcement": _public(record, request.app[BOT_KEY]), "versions": service.versions(record["id"])})
+    bot = request.app[BOT_KEY]
+    return json_response({"announcement": _public(record, bot), "versions": service.versions(record["id"]),
+                          "sandbox": service.sandbox_info(bot)})
 
 
 async def create_announcement(request):
@@ -194,6 +198,38 @@ async def delete_announcement(request):
     return json_response({"ok": True, "notes": notes})
 
 
+async def post_to_sandbox(request):
+    denied = _guard(request, write=True)
+    if denied:
+        return denied
+    bot = request.app[BOT_KEY]
+    try:
+        record = await service.post_to_sandbox(bot, _id(request))
+    except service.AnnouncementError as exc:
+        return _service_error(exc)
+    audit(request, "announcement", "announcements.sandbox_post",
+          f"Posted the draft announcement {_title(record)} in the drafts channel", target=str(record["id"]),
+          details={"channel_id": str(config.ANNOUNCEMENT_SANDBOX_CHANNEL_ID),
+                   "message_id": record.get("sandbox_message_id")})
+    await _changed(request, record["id"])
+    return json_response(_public(record, bot))
+
+
+async def remove_from_sandbox(request):
+    denied = _guard(request, write=True)
+    if denied:
+        return denied
+    bot = request.app[BOT_KEY]
+    try:
+        record = await service.remove_from_sandbox(bot, _id(request))
+    except service.AnnouncementError as exc:
+        return _service_error(exc)
+    audit(request, "announcement", "announcements.sandbox_remove",
+          f"Took the draft announcement {_title(record)} out of the drafts channel", target=str(record["id"]))
+    await _changed(request, record["id"])
+    return json_response(_public(record, bot))
+
+
 # --- templates ----------------------------------------------------------------------------
 
 async def list_templates(request):
@@ -246,6 +282,18 @@ async def delete_template(request):
 
 
 def register(app):
+    hub = app[HUB_KEY]
+
+    def changed(announcement_id: int, deleted: bool):
+        # Changes made in Discord (/announce, the draft's Edit and Publish buttons).
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(hub.broadcast({"type": "announcements.changed", "id": announcement_id, "deleted": deleted},
+                                       level=LEVEL))
+
+    service.on_change("dashboard", changed)
     app.router.add_get("/api/announcements", list_announcements)
     app.router.add_post("/api/announcements", create_announcement)
     app.router.add_get("/api/announcements/{id}", get_announcement)
@@ -253,6 +301,8 @@ def register(app):
     app.router.add_post("/api/announcements/{id}/publish", publish_announcement)
     app.router.add_post("/api/announcements/{id}/duplicate", duplicate_announcement)
     app.router.add_delete("/api/announcements/{id}", delete_announcement)
+    app.router.add_post("/api/announcements/{id}/sandbox", post_to_sandbox)
+    app.router.add_delete("/api/announcements/{id}/sandbox", remove_from_sandbox)
     app.router.add_get("/api/announcement-templates", list_templates)
     app.router.add_post("/api/announcement-templates", create_template)
     app.router.add_put("/api/announcement-templates/{id}", update_template)

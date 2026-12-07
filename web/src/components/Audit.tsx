@@ -23,6 +23,7 @@ import {
   Sparkles,
   SquareMousePointer,
   SquareSlash,
+  Tag,
   Users,
   Vote,
   Wrench,
@@ -55,6 +56,7 @@ export const KINDS: Record<AuditKind, { label: string; tone: Tone; icon: LucideI
   crafting: { label: "Crafting", tone: "info", icon: Hammer },
   auction: { label: "Auction prices", tone: "gold", icon: Coins },
   rank_sync: { label: "Rank sync", tone: "info", icon: ChevronsUp },
+  name_tag: { label: "Name tag", tone: "info", icon: Tag },
   audit: { label: "Audit log", tone: "neutral", icon: ScrollText },
   other: { label: "Other", tone: "neutral", icon: Sparkles },
 };

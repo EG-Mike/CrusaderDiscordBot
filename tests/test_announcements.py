@@ -133,6 +133,48 @@ class ServiceTests(DatabaseTestCase, unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(service.NotFound):
             service.get(record["id"])
 
+    async def test_post_dashboard_draft_in_sandbox(self):
+        sandbox, message = fake_channel(600, name="announcement-builder")
+        bot = fake_bot(sandbox)
+        record = service.create({"title": "Raid night", "body": "Hi <@&42>"}, "Mike")
+        with mock.patch.object(config, "ANNOUNCEMENT_SANDBOX_CHANNEL_ID", 600):
+            self.assertEqual(service.sandbox_info(bot), {"channel_id": "600", "channel_name": "announcement-builder"})
+            posted = await service.post_to_sandbox(bot, record["id"])
+            self.assertEqual(posted["sandbox_message_id"], "9001")
+            sent = sandbox.send.call_args.kwargs
+            self.assertFalse(sent["allowed_mentions"].roles)  # drafts never ping
+            self.assertEqual(service.find_by_message(9001)["id"], record["id"])  # its buttons find it
+
+            # Posting again refreshes the same message; a deleted one is posted again.
+            await service.post_to_sandbox(bot, record["id"])
+            self.assertEqual(sandbox.send.await_count, 1)
+            sandbox.fetch_message.side_effect = discord.NotFound(SimpleNamespace(status=404, reason="x"), "gone")
+            await service.post_to_sandbox(bot, record["id"])
+            self.assertEqual(sandbox.send.await_count, 2)
+            sandbox.fetch_message.side_effect = None
+
+            removed = await service.remove_from_sandbox(bot, record["id"])
+            self.assertIsNone(removed["sandbox_message_id"])
+            self.assertTrue(message.delete.called)
+
+            empty = service.create({"body": ""}, "Mike")
+            with self.assertRaisesRegex(service.AnnouncementError, "text"):
+                await service.post_to_sandbox(bot, empty["id"])
+        with mock.patch.object(config, "ANNOUNCEMENT_SANDBOX_CHANNEL_ID", 0):
+            self.assertIsNone(service.sandbox_info(bot))
+            with self.assertRaisesRegex(service.AnnouncementError, "drafts channel"):
+                await service.post_to_sandbox(bot, record["id"])
+
+    def test_change_listeners(self):
+        seen = []
+        service.on_change("test", lambda aid, deleted: seen.append((aid, deleted)))
+        try:
+            service.changed("5")
+            service.changed(6, deleted=True)
+        finally:
+            service._listeners.pop("test", None)
+        self.assertEqual(seen, [(5, False), (6, True)])
+
     def test_templates(self):
         template = service.create_template("Weekly", {"title": "Raid week", "body": "Times:", "color": "#DEAC52"}, "Mike")
         self.assertEqual(service.list_templates()[0]["name"], "Weekly")
@@ -209,6 +251,25 @@ class AnnouncementApiTests(DatabaseTestCase, unittest.IsolatedAsyncioTestCase):
         summaries = [e["summary"] for e in audit.search()[0]]
         self.assertIn("Published the announcement “Raid night”", summaries)
         self.assertFalse(any("Hi all" in s for s in summaries))  # never the text
+
+    async def test_sandbox_endpoints(self):
+        status, created = await self.call("POST", "/api/announcements", {"title": "Raid night", "body": "Hi"})
+        aid = created["id"]
+        with mock.patch.object(config, "ANNOUNCEMENT_SANDBOX_CHANNEL_ID", 500):
+            status, detail = await self.call("GET", f"/api/announcements/{aid}")
+            self.assertEqual(detail["sandbox"], {"channel_id": "500", "channel_name": "news"})
+            status, posted = await self.call("POST", f"/api/announcements/{aid}/sandbox")
+            self.assertEqual((status, posted["sandbox_message_id"]), (200, "9001"))
+            status, removed = await self.call("DELETE", f"/api/announcements/{aid}/sandbox")
+            self.assertEqual((status, removed["sandbox_message_id"]), (200, None))
+        with mock.patch.object(config, "ANNOUNCEMENT_SANDBOX_CHANNEL_ID", 0):
+            status, body = await self.call("POST", f"/api/announcements/{aid}/sandbox")
+            self.assertEqual(status, 400)
+            self.assertIn("Settings", body["error"])
+        import audit
+        actions = [e["action"] for e in audit.search()[0]]
+        self.assertIn("announcements.sandbox_post", actions)
+        self.assertIn("announcements.sandbox_remove", actions)
 
     async def test_validation_and_missing(self):
         status, body = await self.call("POST", "/api/announcements", {"color": "red"})
