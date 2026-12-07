@@ -8,7 +8,9 @@ is the /announce flow:
   2. The bot posts a DRAFT in the sandbox channel
      (ANNOUNCEMENT_SANDBOX_CHANNEL_ID) with Edit and Publish buttons, so you
      iterate on the real rendered message. The same draft also shows up
-     on the dashboard, where it can be edited with a live preview.
+     on the dashboard, where it can be edited with a live preview. Drafts
+     started on the dashboard can be posted here too ("Also post in the
+     drafts channel"), and then work exactly the same.
   3. Publish asks for a channel and posts the final message there. The
      sandbox draft then shows "Published to #channel" and its Edit button
      edits the published message. The public message has no buttons.
@@ -50,7 +52,7 @@ class AnnouncementModal(discord.ui.Modal, title="Announcement"):
         label="Announcement text",
         style=discord.TextStyle.paragraph,
         required=True,
-        max_length=3800,
+        max_length=4000,  # Discord's limit; the dashboard allows drafts up to about this long
         placeholder="## Big header 🎉 works directly. A line with just --- starts a new section.",
     )
 
@@ -135,18 +137,22 @@ class AnnouncementsCog(commands.Cog):
                         "dashboard's Settings, or write the announcement on the dashboard instead.")
             service.check_publishable(service.clean_fields(fields))
             record = service.create(fields, by)
-            message = await sandbox.send(view=service.draft_view(record))
+            message = await sandbox.send(view=service.draft_view(record),
+                                         allowed_mentions=discord.AllowedMentions.none())
             service.set_sandbox_message(record["id"], message.id)
+            service.changed(record["id"])
             return (f"Draft posted in {sandbox.mention}. Tweak it there with Edit (or on the dashboard), "
                     "then hit Publish when it's ready.")
 
         record = service.get(announcement["id"])
         if mode == "edit_published":
             await service.edit_published(self.bot, record["id"], fields, by)
+            service.changed(record["id"])
             return "Announcement updated."
         service.check_publishable({**record, **service.clean_fields(fields)})
         record = service.update(record["id"], fields, by)
         await service.refresh_sandbox(self.bot, record)
+        service.changed(record["id"])
         return "Draft updated - check the sandbox channel."
 
     # --- buttons --------------------------------------------------------------
@@ -211,6 +217,7 @@ class AnnouncementsCog(commands.Cog):
         except service.AnnouncementError as exc:
             await interaction.followup.send(f"⚠️ {exc}", ephemeral=True)
             return
+        service.changed(record["id"])
         await interaction.followup.send(f"🚀 Published to <#{chosen['channel_id']}>.", ephemeral=True)
 
 

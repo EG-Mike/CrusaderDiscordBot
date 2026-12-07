@@ -108,7 +108,11 @@ version or raid tier is a configuration change.
   captured from logging, secrets redacted; `app_version.py`: which build
   is running. Console output is admin-only in the dashboard.
 - `announcements.py`: announcements (drafts, publishing, edits, versions,
-  templates), shared by `cogs/announcements.py` and the dashboard.
+  templates), shared by `cogs/announcements.py` and the dashboard. A
+  dashboard draft can also be posted in the drafts channel
+  (`ANNOUNCEMENT_SANDBOX_CHANNEL_ID`, `post_to_sandbox`), where its Edit and
+  Publish buttons work as for `/announce` drafts; edits made in Discord
+  reach open editors through `on_change`/`changed`.
 - `bot_messages.py`: the bot's standard texts (pinned explainers, DMs)
   with their defaults and `{placeholders}`; cogs call `bot_messages.embed()`
   / `.text()` instead of hardcoding text.
@@ -266,9 +270,17 @@ version or raid tier is a configuration change.
   are listed too, so every link shows up somewhere. `cogs/rank_sync.py` keeps the members to
   promote posted in `RANK_SYNC_CHANNEL_ID` (header: the "rank_sync_header"
   bot message). Ranks only change with the roster sync.
+- `name_tags.py`: the Regular name tag (`NAME_TAG_PREFIX`, "<R> Moffel")
+  for members with `REGULAR_ROLE_ID`. Every bot rename goes through
+  `nickname_for` (the approval in `cogs/apply.py`); `cogs/name_tags.py` adds
+  it when the role is given and removes it when it's taken
+  (`NAME_TAG_AUTO_ADD` / `NAME_TAG_AUTO_REMOVE`, live settings); the
+  dashboard's Name tags page (`webapi/name_tags_api.py`) lists Regulars
+  without it and tagged non-Regulars and renames the members picked (each
+  re-checked on the server).
 - `cogs/notifications.py`: alerts in a moderator channel, built from the
   System log and the audit trail. Settings named `NOTIFY_*` /
-  `NOTIFICATIONS_*` (and `AUCTION_*`) apply immediately (`webapi/settings.LIVE_PREFIXES`):
+  `NOTIFICATIONS_*` (and `AUCTION_*`, `NAME_TAG_*`) apply immediately (`webapi/settings.LIVE_PREFIXES`):
   use that pattern only for settings read at the moment they're used.
 - `secret_store.py`: external API keys, Fernet-encrypted in the database
   (key file `secret.key` next to it). Write-only towards the browser.
@@ -376,6 +388,8 @@ set in the dashboard.
   Blizzard, `/character` linking, milestone congratulations, leaderboard,
   Roster and Leveling pages. Achievements can reuse `roster_events` once
   Blizzard reliably reports them.
+- Name tags (done): "<R>" in front of Regulars' names, kept up to date on
+  role changes, and the Name tags page to fix existing names.
 - Crafting (done): crafting channel and Crafting page with featured
   recipes.
 - Auction prices (done): Auction prices page and price answers in the

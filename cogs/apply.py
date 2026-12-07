@@ -55,6 +55,7 @@ import config
 import emoji_library
 import gear
 import icons
+import name_tags
 import roster
 import wow_api
 from applications import ApplicationError, Reviewer
@@ -838,8 +839,10 @@ class ApplyCog(commands.Cog):
                     nickname_line = f"Name not changed - already {held_exempt_display} ({original_name})"
                 else:
                     try:
-                        await applicant.edit(nick=character_name[:32], reason=reason)
-                        nickname_line = f"Name changed: {original_name} → {character_name}"
+                        # With the Regular role, the name keeps its tag ("<R> Name", name_tags.py).
+                        new_nick = name_tags.nickname_for(applicant, character_name)
+                        await applicant.edit(nick=new_nick, reason=reason)
+                        nickname_line = f"Name changed: {original_name} → {new_nick}"
                     except discord.Forbidden:
                         log.warning("Missing permission to set nickname for %s", applicant)
                         nickname_line = f"⚠️ Name NOT changed (missing permission) - still {original_name}"

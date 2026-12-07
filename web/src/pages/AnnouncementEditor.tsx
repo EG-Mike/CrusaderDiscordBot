@@ -17,6 +17,7 @@ import {
   ApiError,
   api,
   type Announcement,
+  type AnnouncementSandbox,
   type AnnouncementTemplate,
   type AnnouncementVersion,
   type Channel,
@@ -27,7 +28,8 @@ import { fullDateTime, timeAgo, useNow } from "../lib/time";
 import { ContainerPreview, MessageFrame } from "../components/DiscordPreview";
 import { ColorPicker, MarkdownEditor } from "../components/MarkdownEditor";
 import { useToast } from "../components/Toast";
-import { Badge, Button, Dialog, EmptyState, Skeleton } from "../components/ui";
+import { SettingsLink } from "../components/SettingsLink";
+import { Badge, Button, Dialog, EmptyState, Skeleton, Toggle } from "../components/ui";
 import { who } from "./Announcements";
 
 const MAX_TOTAL = 3980;
@@ -185,6 +187,8 @@ export default function AnnouncementEditor() {
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<null | "publish" | "delete" | "template" | "history">(null);
   const [templateName, setTemplateName] = useState("");
+  const [sandbox, setSandbox] = useState<AnnouncementSandbox | null>(null);
+  const [sandboxBusy, setSandboxBusy] = useState(false);
 
   // Refs so the autosave timer always sees the latest values.
   const recordRef = useRef<Announcement | null>(null);
@@ -195,10 +199,11 @@ export default function AnnouncementEditor() {
 
   const load = useCallback(() => {
     api
-      .get<{ announcement: Announcement; versions: AnnouncementVersion[] }>(`/api/announcements/${id}`)
-      .then(({ announcement, versions }) => {
+      .get<{ announcement: Announcement; versions: AnnouncementVersion[]; sandbox: AnnouncementSandbox | null }>(`/api/announcements/${id}`)
+      .then(({ announcement, versions, sandbox }) => {
         setRecord(announcement);
         setVersions(versions);
+        setSandbox(sandbox);
         setFields(fieldsOf(announcement));
         setSaveState("saved");
         setConflict(null);
@@ -271,7 +276,11 @@ export default function AnnouncementEditor() {
         if (saving.current) return;
         api.get<{ announcement: Announcement; versions: AnnouncementVersion[] }>(`/api/announcements/${id}`).then(({ announcement, versions }) => {
           const mine = recordRef.current;
-          if (mine && announcement.revision === mine.revision) return; // our own save
+          if (mine && announcement.revision === mine.revision) {
+            // Our own save, or only posted in / taken out of the drafts channel.
+            setRecord((r) => (r ? { ...r, sandbox_message_id: announcement.sandbox_message_id } : r));
+            return;
+          }
           setVersions(versions);
           const local = fieldsRef.current;
           if (!mine || !local || sameFields(local, fieldsOf(mine))) {
@@ -323,6 +332,24 @@ export default function AnnouncementEditor() {
       toast("error", e instanceof ApiError ? e.message : "Couldn't publish");
     } finally {
       setPublishing(false);
+    }
+  };
+
+  // Also show the draft in the drafts channel (or take it out again).
+  const toggleSandbox = async (on: boolean) => {
+    if (!record) return;
+    setSandboxBusy(true);
+    try {
+      if (on) await saveDraft(); // post the latest text
+      const updated = on
+        ? await api.post<Announcement>(`/api/announcements/${record.id}/sandbox`)
+        : await api.del<Announcement>(`/api/announcements/${record.id}/sandbox`);
+      setRecord((r) => (r ? { ...r, sandbox_message_id: updated.sandbox_message_id } : r));
+      toast("ok", on ? `Posted in #${sandbox?.channel_name ?? "the drafts channel"}: it can be edited there too` : "Taken out of the drafts channel");
+    } catch (e) {
+      toast("error", e instanceof ApiError ? e.message : "Couldn't change the drafts channel");
+    } finally {
+      setSandboxBusy(false);
     }
   };
 
@@ -407,6 +434,8 @@ export default function AnnouncementEditor() {
   const empty = !fields.body.trim();
   const ctx = { roles, channels };
   const discordUrl = record.message_id && status?.guild ? `https://discord.com/channels/${status.guild.id}/${record.channel_id}/${record.message_id}` : null;
+  const sandboxUrl =
+    record.sandbox_message_id && sandbox && status?.guild ? `https://discord.com/channels/${status.guild.id}/${sandbox.channel_id}/${record.sandbox_message_id}` : null;
 
   return (
     <>
@@ -518,7 +547,39 @@ export default function AnnouncementEditor() {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
-            {tooLong && <span className="mr-auto text-xs text-crimson">Too long for one Discord message: shorten it by {total - MAX_TOTAL} characters.</span>}
+            {tooLong && <span className="w-full text-xs text-crimson">Too long for one Discord message: shorten it by {total - MAX_TOTAL} characters.</span>}
+            {isDraft && (
+              <div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                {sandbox ? (
+                  <>
+                    <label className="flex items-center gap-2" title={empty && !record.sandbox_message_id ? "Write some text first" : undefined}>
+                      <Toggle
+                        checked={!!record.sandbox_message_id}
+                        onChange={toggleSandbox}
+                        disabled={sandboxBusy || !!conflict || (!record.sandbox_message_id && (empty || tooLong))}
+                        label={`Also post in #${sandbox.channel_name ?? "the drafts channel"}`}
+                      />
+                      Also post in #{sandbox.channel_name ?? "the drafts channel"}
+                    </label>
+                    {sandboxUrl ? (
+                      <a href={sandboxUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gold hover:underline">
+                        Open <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="text-2xs text-faint">so it can be read and edited in Discord too</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-faint">
+                    To also post drafts in Discord,{" "}
+                    <SettingsLink to="/settings?group=announcements#ANNOUNCEMENT_SANDBOX_CHANNEL_ID" className="text-gold hover:underline">
+                      pick a drafts channel
+                    </SettingsLink>
+                    .
+                  </span>
+                )}
+              </div>
+            )}
             {isDraft ? (
               <Button variant="primary" icon={<Rocket className="h-4 w-4" />} onClick={() => setDialog("publish")} disabled={empty || tooLong || !!conflict}>
                 Publish…

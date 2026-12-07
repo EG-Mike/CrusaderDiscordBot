@@ -9,7 +9,7 @@ Access levels (webapi/auth.levels_for works out a member's levels):
   admin      settings, API keys, setup guide, restart, maintenance tools,
              console output, the bot's profile
   moderator  the guild management pages (announcements, polls, roster,
-             crafting, rank sync, auction prices, audit log, ...)
+             crafting, rank sync, name tags, auction prices, audit log, ...)
   reviewer   the Applications and Character lookup pages
   viewer     read-only general pages (Overview, roster, leveling,
              crafting), only while viewer access is switched on
@@ -83,6 +83,8 @@ ROUTES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/announcements/{id}/publish"): MODERATOR,
     ("POST", "/api/announcements/{id}/duplicate"): MODERATOR,
     ("DELETE", "/api/announcements/{id}"): MODERATOR,
+    ("POST", "/api/announcements/{id}/sandbox"): MODERATOR,
+    ("DELETE", "/api/announcements/{id}/sandbox"): MODERATOR,
     ("GET", "/api/announcement-templates"): MODERATOR,
     ("POST", "/api/announcement-templates"): MODERATOR,
     ("PUT", "/api/announcement-templates/{id}"): MODERATOR,
@@ -133,6 +135,8 @@ ROUTES: Dict[Tuple[str, str], str] = {
     ("DELETE", "/api/rank-sync/rules/{role_id}"): MODERATOR,
     ("PUT", "/api/rank-sync/ranks"): MODERATOR,
     ("POST", "/api/rank-sync/post"): MODERATOR,
+    ("GET", "/api/name-tags"): MODERATOR,
+    ("POST", "/api/name-tags/apply"): MODERATOR,
 
     # Applications
     ("GET", "/api/applications"): REVIEWER,

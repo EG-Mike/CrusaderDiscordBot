@@ -115,11 +115,26 @@ is updated in place, and edits never ping again), and every published
 version is kept in a history you can load back. **Templates** save a
 title, text, colour and ping for reuse, e.g. a weekly raid schedule. Two
 moderators editing the same draft get a clear warning instead of
-overwriting each other.
+overwriting each other. A draft started on the dashboard can also be
+posted in the drafts channel with **Also post in #channel** under the
+editor, so others can read it there and use its Edit and Publish buttons;
+it stays in step with the dashboard (switch it off to take the message
+down again).
 
 The first start with this version imports existing announcements into the
 database once (the `announcements.json` store is left as a backup), so
 the Edit buttons on everything already posted keep working.
+
+### Regular name tags
+
+Members with the Regular role carry a tag in front of their server name,
+`<R> Moffel` by default (Settings, Name tags). The bot adds it as soon as
+someone gets the Regular role, removes it when they lose it, and includes
+it whenever it renames someone itself (approving an application). For
+names from before, the dashboard's **Name tags** page (Members) lists the
+Regulars without the tag and tagged members who aren't Regular; tick the
+ones to fix and click Rename. The bot can't rename the server owner or
+anyone whose highest role is above its own; the page says so per member.
 
 ### Bot messages
 
@@ -551,8 +566,9 @@ along on who's applying) without letting them act on applications:
    `Manage Nicknames`, `Manage Messages`. Open the generated URL to invite
    the bot.
 5. In Server Settings -> Roles, make sure the bot's own role sits **above**
-   the "Fresh" role - Discord's hierarchy rule applies to both role
-   assignment and nickname changes.
+   the "Fresh" and "Regular" roles (and any role of the members it should
+   rename) - Discord's hierarchy rule applies to both role assignment and
+   nickname changes.
 
 ### 2. Create the channels and roles you'll need
 
@@ -805,7 +821,7 @@ the access):
 | Level | Who | Can use |
 |---|---|---|
 | Admin | The server owner, `WEB_ADMIN_USER_IDS` (.env), and the admin roles | Settings (incl. API keys), setup guide, restart, maintenance tools, console output, the bot's profile and the guild logo |
-| Moderator | The moderator role (`MOD_ROLE_ID`) or the Manage Roles permission | Announcements, bot messages, emoji, polls, roster, leveling, rank sync, crafting, auction prices, audit log, system log, applications |
+| Moderator | The moderator role (`MOD_ROLE_ID`) or the Manage Roles permission | Announcements, bot messages, emoji, polls, roster, leveling, rank sync, name tags, crafting, auction prices, audit log, system log, applications |
 | Reviewer | The reviewer role (`APPROVER_ROLE_ID`) | Applications (read and decide) and Character lookup |
 | Viewer | The viewer roles, only while "Viewer access" is on (off by default) | Read-only Overview, Guild roster, Leveling and Crafting |
 

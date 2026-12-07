@@ -67,6 +67,7 @@ KINDS = {
     "crafting": "Crafting",
     "auction": "Auction prices",
     "rank_sync": "Rank sync",
+    "name_tag": "Name tag",
     "audit": "Audit log",
     "other": "Other",
 }

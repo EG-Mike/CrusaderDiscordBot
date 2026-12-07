@@ -55,6 +55,8 @@ GROUPS: List[Tuple[str, str, str, str]] = [
     ("leveling", "features", "Leveling", "The leveling leaderboard and milestone announcements."),
     ("crafting", "features", "Crafting", "Who in the guild can make what, and the recipes you feature."),
     ("rank_sync", "features", "Rank sync", "Who to promote in the game, from their Discord roles."),
+    ("name_tags", "features", "Name tags", "The tag in front of Regulars' names, like <R> Moffel. Changes apply "
+                                           "immediately."),
     ("auction", "features", "Auction prices", "Auction house prices, and answering price questions in the guild "
                                                "chat. Changes apply immediately."),
     ("notifications", "features", "Notifications", "Alerts the bot posts for moderators. Changes apply immediately."),
@@ -159,6 +161,9 @@ CATALOG: Dict[str, Entry] = {
     "FEATURE_RANK_SYNC_ENABLED": Entry("features", "Rank sync",
                                        "The Rank sync page: members whose Discord role says a higher rank than they "
                                        "have in the guild. Needs the guild roster."),
+    "FEATURE_NAME_TAGS_ENABLED": Entry("features", "Name tags",
+                                       "Puts a tag like <R> in front of the names of members with the Regular role, "
+                                       "and the Name tags page to fix existing names."),
     "FEATURE_AUCTION_PRICES_ENABLED": Entry("features", "Auction prices",
                                             "The Auction prices page, and answers to \"price [Item]\" in the guild "
                                             "chat channel."),
@@ -365,6 +370,15 @@ CATALOG: Dict[str, Entry] = {
                                   "The bot keeps the members to promote in the game posted here, and updates it when "
                                   "it changes. Best a channel only moderators see. The rules are on the Rank sync "
                                   "page. Empty: not posted."),
+    "NAME_TAG_PREFIX": Entry("name_tags", "Tag",
+                             "Put in front of the server name of members with the Regular role (Settings, "
+                             "Attendance), followed by a space: <R> Moffel. Changing it doesn't rename anyone: use the "
+                             "Name tags page for that."),
+    "NAME_TAG_AUTO_ADD": Entry("name_tags", "Add when someone becomes Regular",
+                               "The bot adds the tag to someone's name as soon as they get the Regular role. Also "
+                               "used when the bot renames an approved applicant who's already Regular."),
+    "NAME_TAG_AUTO_REMOVE": Entry("name_tags", "Remove when someone stops being Regular",
+                                  "The bot takes the tag off someone's name as soon as they lose the Regular role."),
     "AUCTION_PRICE_CHANNEL_ID": Entry("auction", "Guild chat channel",
                                       "The channel linked to the in-game guild chat. When someone writes e.g. "
                                       "\"price [Linen Cloth]\" there, the bot answers with the auction house "
