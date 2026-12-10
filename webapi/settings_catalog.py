@@ -118,6 +118,9 @@ _SLOTS = [("HEAD", "Head"), ("NECK", "Neck"), ("SHOULDER", "Shoulders"), ("BACK"
 WEEKDAYS = [("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"),
             ("sat", "Saturday"), ("sun", "Sunday")]
 
+RAID_AFTER = [("nothing", "Nothing"), ("prompt", "Ask a moderator to post the raid summary"),
+              ("post", "Post the raid summary right away")]
+
 CATALOG: Dict[str, Entry] = {
     # --- General -------------------------------------------------------------------
     "GUILD_DISPLAY_NAME": Entry(
@@ -319,6 +322,14 @@ CATALOG: Dict[str, Entry] = {
         "raid_logs", "Check running raids every",
         "How often the logs of running raids are checked for new fights. Each check uses a little of "
         "WarcraftLogs' hourly limit.", unit="minutes", advanced=True),
+
+    "RAID_AFTER_MAIN": Entry(
+        "raid_logs", "After a main raid",
+        "What happens once a main raid is finished. Posting the summary right away leaves out the loot: add it "
+        "afterwards with the 🎁 button on the summary. Attendance is updated either way.", choices=RAID_AFTER),
+    "RAID_AFTER_ALT": Entry(
+        "raid_logs", "After an alt raid",
+        "What happens once an alt raid is finished.", choices=RAID_AFTER),
 
     # --- Raid summaries ---------------------------------------------------------------------------
     "RAID_SUMMARY_FORUM_CHANNEL_ID": Entry(

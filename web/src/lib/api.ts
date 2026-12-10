@@ -1009,6 +1009,13 @@ export interface RaidNight {
   last_activity: string | null;
   /** Set when it looked over: no new events since this time. */
   ended_at: string | null;
+  /** Its raid summary's post, however it was posted. */
+  summary_url: string | null;
+  summary_at: string | null;
+  /** Why the bot couldn't post the summary itself. */
+  summary_error: string | null;
+  /** What happens once it's finished (main and alt raids). */
+  after: "nothing" | "prompt" | "post" | null;
   message_url: string | null;
   reports: RaidReport[];
 }

@@ -371,6 +371,49 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
             await self.cog.watch(at(1803))
             self.assertEqual(self.wcl.info_calls, calls)  # nothing to do: WarcraftLogs isn't asked
 
+    async def test_after_the_raid(self):
+        sent = []
+
+        async def send(content=None, **kwargs):
+            sent.append(content)
+            return SimpleNamespace(id=len(sent))
+
+        channel = SimpleNamespace(id=77, send=send, get_partial_message=lambda i: SimpleNamespace(edit=mock.AsyncMock()))
+        summaries = SimpleNamespace(post_automatically=mock.AsyncMock(
+            return_value={"ok": True, "thread": SimpleNamespace(jump_url="https://discord.com/channels/1/2")}))
+        self.bot.get_channel = lambda i: channel if i == 77 else None
+        self.bot.get_cog = lambda name: summaries if name == "RaidSummaryCog" else None
+        self.cog.repost_channel_id = 77
+        self.wcl.kills = {"AAAAaaaa1111": {"A": 2}, "BBBBbbbb2222": {"B": 2}}
+
+        main, _ = raid_nights.add_report("AAAAaaaa1111", info=info(EVENING))
+        raid_nights.tag(main["id"], "main", by="Mike")
+        with mock.patch.multiple(config, RAID_AFTER_MAIN="post", RAID_AFTER_ALT="prompt"):
+            done = await self.cog.finish(main["id"], by="Mike")
+            self.assertEqual(done["summary_url"], "https://discord.com/channels/1/2")
+            summaries.post_automatically.assert_awaited_once_with("AAAAaaaa1111", 1007, "main")
+            self.assertTrue(any(t and "is posted" in t for t in sent))
+            with self.assertRaises(RaidNightError):
+                await self.cog.post_summary(main["id"])  # already posted
+
+            alt, _ = raid_nights.add_report("BBBBbbbb2222", info=info(EVENING + 300 * MINUTE))
+            raid_nights.tag(alt["id"], "alt", by="Mike")
+            await self.cog.finish(alt["id"], by="Mike")
+            self.assertEqual(summaries.post_automatically.await_count, 1)  # alt: only the button
+            self.assertTrue(any(t and "Post its raid summary" in t for t in sent))
+            self.bot.store.set.assert_called()
+
+            # the bot can't post it: the reason is kept and moderators get the button instead
+            summaries.post_automatically.return_value = {"ok": False, "error": "No raid-summary forum is set."}
+            with mock.patch.object(config, "RAID_AFTER_ALT", "post"):
+                third, _ = raid_nights.add_report("CCCCcccc3333", info=info(EVENING + 600 * MINUTE))
+                raid_nights.tag(third["id"], "alt", by="Mike")
+                self.wcl.kills["CCCCcccc3333"] = {"C": 1}
+                before = len(sent)
+                done = await self.cog.finish(third["id"], by="Mike")
+                self.assertEqual(done["summary_error"], "No raid-summary forum is set.")
+                self.assertTrue(any(t and "Post its raid summary" in t for t in sent[before:]))
+
     async def test_picker_entries(self):
         await self.cog.ingest(["AAAAaaaa1111"], seen_at=datetime.now(timezone.utc))
         entries = self.cog.get_recent_entries_for_picker()
@@ -447,6 +490,9 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status, 200)
         resp = await self.client.delete("/api/attendance/exclusions/12", headers=self.headers)
         self.assertEqual((await resp.json())["excused"], 0)
+
+        resp = await self.client.post(f"/api/raids/{night}/summary", headers=self.headers)
+        self.assertEqual(resp.status, 400)  # raid summaries are off here
 
         resp = await self.client.delete("/api/raids/reports/AAAAaaaa1111", headers=self.headers)
         self.assertEqual((await resp.json())["deleted"], night)

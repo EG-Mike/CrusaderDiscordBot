@@ -190,7 +190,12 @@ version or raid tier is a configuration change.
   `RAID_LOG_CHECK_MINUTES` (1 point each) and marks a night over after
   `RAID_LOG_IDLE_MINUTES` without events (`ended_ms`), finishing main/alt
   ones (`RAID_LOG_FINISH_WHEN_OVER`) and re-reading an auto-finished night
-  that went on. `cogs/raid_logs.py` takes only report
+  that went on. After finishing, per kind (`RAID_AFTER_MAIN` /
+  `RAID_AFTER_ALT`): nothing, the summary button for moderators, or
+  `RaidLogsCog.post_summary` (`RaidSummaryCog.post_automatically`: no
+  loot, clear status from the kills; the night keeps `summary_url`, set
+  however the summary is posted). Notices are the "raid_summary_*" bot
+  messages. `cogs/raid_logs.py` takes only report
   links from the webhook channel (`RAID_LOGS_CHANNEL_ID`), reads the rest
   with `wcl.get_report_info` (1 point), keeps one message per night in
   `RAID_LOGS_REPOST_CHANNEL_ID`, and holds the interaction-free actions
@@ -465,8 +470,8 @@ set in the dashboard.
   links, attendance from roster links, Raid nights and Attendance pages.
   Step 2 done: tag suggestions (or the bot tagging) from the main raid
   days and times, and end-of-raid detection from the logs' last event.
-  Next: step 3 (per raid type what happens after a raid, e.g. posting the
-  summary by itself).
+  Step 3 done: per raid type what happens after a raid (nothing, a
+  moderator posts the summary, or the bot posts it without loot).
   Still to look at on Forever data: Tier recap, Records, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the

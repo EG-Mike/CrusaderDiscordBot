@@ -4,10 +4,12 @@
 // stored, attendance follows), move logs between nights when the grouping
 // guessed wrong, and add a log the webhook never posted. The bot guesses
 // each night's tag (from the raid and its start time) and notices when a
-// raid is over (no new events in its logs for a while).
+// raid is over (no new events in its logs for a while). A finished raid's
+// summary is posted by a moderator (with the loot), by the bot itself, or
+// from here (RAID_AFTER_MAIN / RAID_AFTER_ALT).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Send, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { ApiError, api, type RaidKind, type RaidList, type RaidNight, type RaidNightDetail, type RaidStatus } from "../lib/api";
 import { useLive } from "../lib/live";
 import { shortDateTime, timeAgo, useNow } from "../lib/time";
@@ -63,7 +65,7 @@ function NightRow({ night, active }: { night: RaidNight; active: boolean }) {
         <div className="mt-0.5 truncate text-2xs text-faint">
           {night.reports.length} log{night.reports.length === 1 ? "" : "s"}
           {owners.length > 0 && ` · ${owners.join(", ")}`}
-          {night.status === "processed" && ` · ${night.players} players`}
+          {night.status === "processed" && ` · ${night.players} player${night.players === 1 ? "" : "s"}`}
           {night.status === "open" && night.ended_at && " · looks over"}
         </div>
       </div>
@@ -314,6 +316,7 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
   if (!night) return <Skeleton className="h-96" />;
 
   const canFinish = night.status === "open" && (night.kind === "main" || night.kind === "alt");
+  const canSummarize = list.summaries && night.status === "processed" && (night.kind === "main" || night.kind === "alt");
   const cutoffPassed = new Date(night.cutoff_at).getTime() < now;
 
   return (
@@ -349,10 +352,15 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
                 Reset
               </Button>
             )}
-            <span className="ml-auto flex gap-2">
+            <span className="ml-auto flex flex-wrap gap-2">
               {canFinish && (
                 <Button variant="primary" icon={<CheckCircle2 className="h-4 w-4" />} onClick={() => act("finish", undefined, "Finished.")} loading={busy === "finish"}>
                   Finish raid
+                </Button>
+              )}
+              {canSummarize && !night.summary_url && (
+                <Button icon={<Send className="h-3.5 w-3.5" />} onClick={() => act("summary", undefined, "Raid summary posted.")} loading={busy === "summary"}>
+                  Post raid summary
                 </Button>
               )}
               {night.status === "processed" && (
@@ -376,8 +384,26 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
             {night.status === "processed" &&
               `Finished ${night.processed_by ? `by ${night.processed_by}` : "automatically"}${night.processed_at ? ` ${timeAgo(night.processed_at, now)}` : ""}. ` +
                 (night.kind === "main" ? "Counts for attendance. " : "Doesn't count for attendance. ")}
-            {night.status === "processed" && night.kind === "main" && list.summaries && "The raid summary button was posted for moderators."}
           </p>
+          {canSummarize && (
+            <p className="text-2xs text-muted">
+              {night.summary_url ? (
+                <>
+                  Raid summary posted{night.summary_at ? ` ${timeAgo(night.summary_at, now)}` : ""}.{" "}
+                  <a href={night.summary_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gold hover:underline">
+                    Open it in Discord <ExternalLink className="h-3 w-3" />
+                  </a>
+                </>
+              ) : night.after === "prompt" ? (
+                "No raid summary yet: moderators got the button to post it with the loot, or post it from here and add the loot afterwards with its 🎁 button."
+              ) : (
+                "No raid summary yet. Post it from here and add the loot afterwards with the 🎁 button on it."
+              )}
+            </p>
+          )}
+          {canSummarize && !night.summary_url && night.summary_error && (
+            <p className="text-2xs text-crimson">The bot couldn't post it: {night.summary_error}</p>
+          )}
           {night.status === "open" && night.kind === "untagged" && night.suggestion && (
             <Suggestion night={night} list={list} busy={busy === "tag"} onTag={(kind) => act("tag", { kind }, `Tagged ${KIND_LABEL[kind].toLowerCase()}.`)} />
           )}

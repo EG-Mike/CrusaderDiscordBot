@@ -141,6 +141,7 @@ ROUTES: Dict[Tuple[str, str], str] = {
     ("POST", "/api/raids/{id}/reset"): MODERATOR,
     ("POST", "/api/raids/{id}/finish"): MODERATOR,
     ("POST", "/api/raids/{id}/recount"): MODERATOR,
+    ("POST", "/api/raids/{id}/summary"): MODERATOR,
     ("POST", "/api/raids/reports"): MODERATOR,
     ("POST", "/api/raids/reports/{code}/move"): MODERATOR,
     ("DELETE", "/api/raids/reports/{code}"): MODERATOR,

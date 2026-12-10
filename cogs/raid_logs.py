@@ -25,11 +25,14 @@ shown as one message with buttons in the raid-log channel.
     was in the boss kills from every log of the night (stored on the
     night, so attendance never asks WarcraftLogs again), updates the
     attendance overview for a main raid, and posts the "Post raid
-    summary" button for a moderator (the loot paste needs a person).
+    summary" button for a moderator, or posts the summary itself
+    (RAID_AFTER_MAIN / RAID_AFTER_ALT; the loot is added afterwards with the
+    summary's own button).
     Nights still untagged or "Other" at the cutoff are closed; tagging
     one later (dashboard) opens it again.
   - Everything the buttons do is an interaction-free method here
-    (add_link, tag, reset, finish, recount, move_report, remove_report),
+    (add_link, tag, reset, finish, recount, post_summary, move_report,
+    remove_report),
     which the dashboard's Raids page calls too.
 
 Messages posted before raid nights existed (the TBC logs) answer that
@@ -44,6 +47,7 @@ from typing import List, Optional
 import discord
 from discord.ext import commands, tasks
 
+import bot_messages
 import config
 import raid_nights
 import raids
@@ -233,8 +237,62 @@ class RaidLogsCog(commands.Cog):
         who = by or reason or f"the {_cutoff_text()} cutoff"
         if night["kind"] == "main":
             await self._refresh_attendance(who)
-        await self._post_summary_prompt(night, who=who, auto=auto)
-        return night
+        await self._after_finish(night, who=who)
+        return raid_nights.require(night_id)
+
+    async def _after_finish(self, night: dict, *, who: str):
+        """RAID_AFTER_MAIN / RAID_AFTER_ALT: nothing, the summary button for
+        moderators, or the summary itself (the button when that fails)."""
+        action = raid_nights.after_action(night["kind"])
+        if action == "nothing" or self.bot.get_cog("RaidSummaryCog") is None:
+            return
+        if action == "post":
+            try:
+                await self.post_summary(night["id"])
+                return
+            except RaidNightError as exc:
+                log.warning("Raid night %s: the raid summary couldn't be posted by itself: %s", night["id"], exc)
+        await self._post_summary_prompt(night, who=who)
+
+    async def post_summary(self, night_id: int) -> dict:
+        """Posts a finished night's raid summary without loot (added
+        afterwards with its button) and tells moderators. Raises
+        RaidNightError, after storing why, when it can't."""
+        night = raid_nights.require(night_id)
+        if night["status"] != "processed" or night["kind"] not in ("main", "alt"):
+            raise RaidNightError("Finish the raid night as a main or alt raid first.")
+        if night.get("summary_url"):
+            raise RaidNightError("This raid night's summary is already posted.")
+        summaries = self.bot.get_cog("RaidSummaryCog")
+        if summaries is None:
+            raise RaidNightError("Raid summaries are switched off (Settings, Features).")
+        code = night.get("primary_code") or (night["reports"][0]["code"] if night["reports"] else None)
+        if not code:
+            raise RaidNightError("This raid night has no logs.")
+        result = await summaries.post_automatically(code, night.get("zone_id"), night["kind"])
+        if not result["ok"]:
+            raid_nights.set_summary(night_id, error=result["error"])
+            raise RaidNightError(result["error"])
+        url = result["thread"].jump_url
+        raid_nights.set_summary(night_id, url=url)
+        await self._tell_moderators(bot_messages.text("raid_summary_posted", link=url, **self._raid_values(night)))
+        await self.show(night_id)
+        return raid_nights.require(night_id)
+
+    @staticmethod
+    def _raid_values(night: dict) -> dict:
+        return {"raid": raid_nights.label(night), "kind": raid_nights.KIND_LABELS.get(night["kind"], night["kind"]),
+                "players": str(len(raid_nights.players(night["id"])))}
+
+    async def _tell_moderators(self, text: str, view: Optional[discord.ui.View] = None):
+        channel = self._prompt_channel()
+        if channel is None:
+            return None
+        try:
+            return await channel.send(text, view=view) if view else await channel.send(text)
+        except discord.HTTPException:
+            log.exception("Couldn't post in the moderator channel")
+            return None
 
     async def recount(self, night_id: int, *, by: Optional[str]) -> dict:
         """Reads a finished night's logs again (e.g. one uploaded late)."""
@@ -321,7 +379,10 @@ class RaidLogsCog(commands.Cog):
             by = night["processed_by"] or "the bot"
             count = len(raid_nights.players(night["id"]))
             text = f"✅ Finished by {by}" + (f", {when.strftime('%d %b %H:%M')}" if when else "")
-            return f"{text}\n{count} players in boss kills"
+            text += f"\n{count} players in boss kills"
+            if night.get("summary_url"):
+                text += f"\n[Raid summary]({night['summary_url']})"
+            return text
         if night["status"] == "closed":
             return f"🔒 Closed at the {_cutoff_text()} cutoff (not tagged for a raid)"
         if night["kind"] == "untagged":
@@ -493,25 +554,16 @@ class RaidLogsCog(commands.Cog):
                 return channel
         return None
 
-    async def _post_summary_prompt(self, night: dict, *, who: str, auto: bool):
-        if self.bot.get_cog("RaidSummaryCog") is None:
-            return
-        channel = self._prompt_channel()
+    async def _post_summary_prompt(self, night: dict, *, who: str):
         code = night.get("primary_code") or (night["reports"][0]["code"] if night["reports"] else None)
-        if channel is None or not code:
+        if not code:
             return
         tier = raids.for_zone(night.get("zone_id"))
-        count = len(raid_nights.players(night["id"]))
-        what = "Attendance updated" if night["kind"] == "main" else "Alt raid finished"
-        text = f"🔔 **{what}**: {raid_nights.label(night)} finished by {who}, {count} players in boss kills."
-        if auto:
-            text += " The raid summary still needs a moderator for the loot."
         view = discord.ui.View(timeout=None)
         view.add_item(self._postsummary_button())
-        try:
-            message = await channel.send(text, view=view)
-        except discord.HTTPException:
-            log.exception("Couldn't post the raid-summary button")
+        message = await self._tell_moderators(
+            bot_messages.text("raid_summary_prompt", who=who, **self._raid_values(night)), view)
+        if message is None:
             return
         self.bot.store.set(message.id, kind="raidlog_summary_prompt", report_code=code,
                            description=night.get("zone_name"), raid_type=night["kind"],
@@ -651,6 +703,9 @@ class RaidLogsCog(commands.Cog):
                     try:
                         await self.recount(night["id"], by=None)
                         log.info("Raid night %s read again: it went on after being finished", night["id"])
+                        if night.get("summary_url"):
+                            await self._tell_moderators(bot_messages.text(
+                                "raid_summary_outdated", link=night["summary_url"], **self._raid_values(night)))
                     except RaidNightError as exc:
                         log.warning("Raid night %s couldn't be read again: %s", night["id"], exc)
                     continue

@@ -531,6 +531,9 @@ _ADDED_COLUMNS = [
     ("raid_nights", "ended_ms", "INTEGER"),          # the logs' last event when the night was seen to be over
     ("raid_nights", "ended_at", "TEXT"),             # when that was noticed
     ("raid_nights", "auto_tagged", "INTEGER NOT NULL DEFAULT 0"),  # the bot tagged it once (never again)
+    ("raid_nights", "summary_url", "TEXT"),          # its raid summary's post, once posted from the night
+    ("raid_nights", "summary_at", "TEXT"),
+    ("raid_nights", "summary_error", "TEXT"),        # why the bot couldn't post it
 ]
 
 

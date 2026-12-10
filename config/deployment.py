@@ -747,6 +747,13 @@ RAID_LOG_FINISH_WHEN_OVER = True
 # How often open nights' logs are checked (1 WarcraftLogs point per log).
 RAID_LOG_CHECK_MINUTES = 10
 
+# What happens after a main / alt raid is finished: "nothing", "prompt"
+# (the "Post raid summary" button for moderators, who paste the loot) or
+# "post" (the bot posts the summary itself; loot, note and media are added
+# afterwards with the summary's buttons, and moderators are told).
+RAID_AFTER_MAIN = "prompt"
+RAID_AFTER_ALT = "prompt"
+
 ATTENDANCE_WINDOW = 5             # how many of the most recent finished main raids count
 ATTENDANCE_MIN_ATTENDED = 3       # out of ATTENDANCE_WINDOW, needed to become or stay Regular
 ATTENDANCE_MIN_KILLS_PER_LOG = 1  # boss kills in one raid that count as attending it

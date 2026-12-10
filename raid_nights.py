@@ -49,6 +49,7 @@ STATUSES = ("open", "processed", "closed")
 KIND_LABELS = {"untagged": "Untagged", "main": "Main raid", "alt": "Alt raid", "other": "Other"}
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 AUTO_TAG_MODES = ("off", "suggest", "tag")
+AFTER_ACTIONS = ("nothing", "prompt", "post")
 BOT_TAGGER = "the bot"
 
 
@@ -258,6 +259,14 @@ def is_over(night: dict, now: datetime, idle_minutes: int) -> bool:
     if idle_minutes <= 0 or not night.get("zone_id") or not last:
         return False
     return now - from_ms(last) >= timedelta(minutes=idle_minutes)
+
+
+def after_action(kind: str) -> str:
+    """What happens once a night of `kind` is finished (RAID_AFTER_MAIN /
+    RAID_AFTER_ALT): "nothing", "prompt" (a moderator posts the summary) or
+    "post" (the bot does)."""
+    value = {"main": config.RAID_AFTER_MAIN, "alt": config.RAID_AFTER_ALT}.get(kind, "nothing")
+    return value if value in AFTER_ACTIONS else "prompt"
 
 
 def auto_tag_mode() -> str:
@@ -523,6 +532,16 @@ def clear_ended(night_id: int) -> dict:
                (now_iso(), int(night_id)))
     changed(night_id)
     return require(night_id)
+
+
+def set_summary(night_id: int, *, url: Optional[str] = None, error: Optional[str] = None):
+    """The night's raid summary was posted (`url`) or couldn't be (`error`)."""
+    if url:
+        db.execute("UPDATE raid_nights SET summary_url = ?, summary_at = ?, summary_error = NULL WHERE id = ?",
+                   (url, now_iso(), int(night_id)))
+    else:
+        db.execute("UPDATE raid_nights SET summary_error = ? WHERE id = ?", ((error or "")[:300], int(night_id)))
+    changed(night_id)
 
 
 def store_players(night_id: int, kill_counts: Dict[str, int], *, primary_code: Optional[str],

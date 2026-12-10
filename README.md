@@ -765,11 +765,20 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    the fallback.
 6. **Finishing**: Finish raid, when it's over (above), or at the latest at
    "Finish raids automatically at" (23:59) in the guild's time zone
-   (Settings, Guild, Time zone). Finishing a main raid updates attendance; a main or alt raid then gets the
-   "Post raid summary" button in the moderator channel (the loot paste needs
-   a person). Nights still untagged or Other at that time are closed; tagging
-   one later on the dashboard opens it again.
-7. **Attendance channel** (Settings, Features, Attendance): the explainer, the
+   (Settings, Guild, Time zone). Finishing a main raid updates attendance.
+   Nights still untagged or Other at that time are closed; tagging one later
+   on the dashboard opens it again.
+7. **After the raid** ("After a main raid", "After an alt raid"): nothing,
+   ask a moderator (the "Post raid summary" button in the moderator channel,
+   where they paste the loot), or post the raid summary right away (no
+   loot: add it afterwards with the 🎁 button on the summary; moderators
+   are told it's posted). When the bot can't post it (no forum, a raid that
+   doesn't count), moderators get the button instead, and the reason shows
+   on the Raid nights page, which can also post the summary. A raid that
+   went on after its summary was posted is read again and moderators are
+   told to use 🔄 Regenerate. The texts of these notices are on the Bot
+   messages page.
+8. **Attendance channel** (Settings, Features, Attendance): the explainer, the
    main raids that count, and the overview (who can become Regular, who's
    below the threshold, who is left out, and characters in the raids that
    aren't linked to anyone). Who is who comes from the guild roster's links

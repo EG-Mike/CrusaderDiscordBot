@@ -387,6 +387,48 @@ DEFINITIONS.append(Definition(
     ],
     feature="FEATURE_LEVELING_ENABLED",
 ))
+_RAID_VARIABLES = [
+    Variable("raid", "The raid and its date", "Hyjal Summit, Thu 10 Dec"),
+    Variable("kind", "Main raid or Alt raid", "Main raid"),
+    Variable("players", "How many characters were in its boss kills", "25"),
+]
+DEFINITIONS.append(Definition(
+    key="raid_summary_prompt",
+    label="Raid finished: post the summary",
+    group="Raid logs",
+    description="Posted for moderators when a raid is finished and its summary is left to them (Settings, Raid "
+                "logs, After a main raid / After an alt raid). The \"Post raid summary\" button comes with it.",
+    kind="text",
+    where="The moderator channel, else the raid-log channel",
+    default_body="🔔 **{raid}** ({kind}) was finished by {who}: {players} players in the boss kills. "
+                 "Post its raid summary with the loot below.",
+    variables=_RAID_VARIABLES + [Variable("who", "Who or what finished it", "Eggmike")],
+    feature="FEATURE_RAID_LOGS_ENABLED",
+))
+DEFINITIONS.append(Definition(
+    key="raid_summary_posted",
+    label="Raid summary posted",
+    group="Raid logs",
+    description="Posted for moderators when the bot posted a raid's summary by itself.",
+    kind="text",
+    where="The moderator channel, else the raid-log channel",
+    default_body="📝 The raid summary of **{raid}** ({kind}, {players} players) is posted: {link}\n"
+                 "Add the loot with the 🎁 button on it.",
+    variables=_RAID_VARIABLES + [Variable("link", "The summary's post", "https://discord.com/channels/...")],
+    feature="FEATURE_RAID_LOGS_ENABLED",
+))
+DEFINITIONS.append(Definition(
+    key="raid_summary_outdated",
+    label="Raid went on after its summary",
+    group="Raid logs",
+    description="Posted for moderators when a raid carried on after the bot finished it and posted its summary.",
+    kind="text",
+    where="The moderator channel, else the raid-log channel",
+    default_body="⚠️ **{raid}** went on after its raid summary was posted ({link}). Its players were read again; "
+                 "use 🔄 Regenerate on the summary to update it.",
+    variables=_RAID_VARIABLES + [Variable("link", "The summary's post", "https://discord.com/channels/...")],
+    feature="FEATURE_RAID_LOGS_ENABLED",
+))
 BY_KEY: Dict[str, Definition] = {d.key: d for d in DEFINITIONS}
 
 

@@ -9,6 +9,7 @@ attendance (raid_attendance.py, cogs/attendance.py).
   POST   /api/raids/{id}/reset               back to untagged (open nights)
   POST   /api/raids/{id}/finish              read the players, update attendance, post the summary button
   POST   /api/raids/{id}/recount             read a finished night's players again
+  POST   /api/raids/{id}/summary             post a finished night's raid summary (without loot)
   POST   /api/raids/reports                  {"link", "night_id"?}: add a WarcraftLogs report
   POST   /api/raids/reports/{code}/move      {"night_id": id or null (a night of its own)}
   DELETE /api/raids/reports/{code}           take a report off its night
@@ -96,6 +97,9 @@ def _night(bot, night: dict, players: Optional[dict] = None) -> dict:
         "suggestion": _suggestion(night),
         "last_activity": _iso_ms(raid_nights.last_activity_ms(night)),
         "ended_at": _iso_ms(night["ended_ms"]),
+        "summary_url": night.get("summary_url"), "summary_at": night.get("summary_at"),
+        "summary_error": night.get("summary_error"),
+        "after": raid_nights.after_action(night["kind"]) if night["kind"] in ("main", "alt") else None,
         "message_url": message_url,
         "reports": [{"code": r["code"], "url": r["url"], "title": r["title"], "owner": r["owner"],
                      "zone_name": r["zone_name"], "start": _iso_ms(r["start_ms"]), "end": _iso_ms(r["end_ms"]),
@@ -201,6 +205,9 @@ async def _night_action(request, action: str):
         elif action == "finish":
             night = await cog.finish(night_id, by=by)
             summary = f"Finished {raid_nights.label(night)}"
+        elif action == "summary":
+            night = await cog.post_summary(night_id)
+            summary = f"Posted the raid summary of {raid_nights.label(night)}"
         else:
             night = await cog.recount(night_id, by=by)
             summary = f"Read the logs of {raid_nights.label(night)} again"
@@ -226,6 +233,10 @@ async def finish(request):
 
 async def recount(request):
     return await _night_action(request, "recount")
+
+
+async def post_summary(request):
+    return await _night_action(request, "summary")
 
 
 async def add_report(request):
@@ -429,6 +440,7 @@ def register(app):
     app.router.add_post("/api/raids/{id}/reset", reset)
     app.router.add_post("/api/raids/{id}/finish", finish)
     app.router.add_post("/api/raids/{id}/recount", recount)
+    app.router.add_post("/api/raids/{id}/summary", post_summary)
     app.router.add_get("/api/attendance", get_attendance)
     app.router.add_post("/api/attendance/excusals", add_excusal)
     app.router.add_delete("/api/attendance/excusals/{night_id}/{member_id}", remove_excusal)

@@ -178,6 +178,7 @@ import guild_time
 import gear
 import icons
 import gargul_loot
+import raid_nights
 import raids
 from wcl_client import extract_report_code as _extract_report_code, report_url
 from storage import ApplicationStore
@@ -1994,8 +1995,45 @@ class RaidSummaryCog(commands.Cog):
         )
 
         self._record_tier_report(tier_data["name"], report_code, raid_type)
+        # The raid night of this log (raid_nights.py) links to its summary,
+        # however it was posted.
+        night_report = raid_nights.find_report(report_code)
+        if night_report is not None:
+            raid_nights.set_summary(night_report["night_id"], url=thread.jump_url)
 
         return {"ok": True, "thread": thread}
+
+    async def post_automatically(self, report_code: str, zone_id, raid_type: str) -> dict:
+        """Posts a finished raid night's summary without a moderator
+        (cogs/raid_logs.py): the raid from the log's zone, full clear or
+        progress from its kills, no loot, note or media (added afterwards
+        with the summary's own buttons). Returns {"ok": True, "thread"} or
+        {"ok": False, "error"}; never raises for expected failures."""
+        forum = self.bot.get_channel(int(self.forum_channel_id or 0))
+        if not isinstance(forum, discord.ForumChannel):
+            return {"ok": False, "error": "No raid-summary forum is set (Settings, Features, Raid summaries)."}
+        tier = raids.for_zone(zone_id)
+        if tier is None:
+            return {"ok": False, "error": "This raid isn't one of the raids that count (Settings, Features, "
+                                          "Raid tiers), so it gets no summary."}
+        if not tier["bosses"]:
+            return {"ok": False, "error": f"The bosses of {tier['name']} aren't known yet; try again later."}
+        if self._find_post_record(report_code) is not None:
+            return {"ok": False, "error": "This log already has a raid summary."}
+        if report_code in self._reports_in_progress:
+            return {"ok": False, "error": "A raid summary for this log is being posted right now."}
+        self._reports_in_progress.add(report_code)
+        try:
+            summary = await self.bot.wcl.get_report_summary(report_code)
+            killed, _, _ = self._tier_stats(tier, self._group_fights_by_encounter(summary.get("fights") or []))
+            clear_status = "full_clear" if killed == len(tier["bosses"]) else "progress"
+            return await self._assemble_and_post_summary(forum.guild, forum, tier, report_code, clear_status,
+                                                         raid_type, [], None, None)
+        except Exception as exc:
+            log.exception("Couldn't post the raid summary of %s automatically", report_code)
+            return {"ok": False, "error": _wcl_fetch_error_message(report_code, exc)}
+        finally:
+            self._reports_in_progress.discard(report_code)
 
     async def _compute_summary_content(self, guild: discord.Guild, tier_data: dict, report_code: str,
                                         clear_status: str, loot_rows: list, media_link: str, note: str) -> dict:
