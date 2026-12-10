@@ -51,7 +51,7 @@ GROUPS: List[Tuple[str, str, str, str]] = [
     ("announcements", "features", "Announcements", "Writing and publishing announcements."),
     ("applications", "features", "Applications", "Applying to the guild, reviewing applications and archiving them."),
     ("attendance", "features", "Attendance", "Raid attendance and who qualifies for the Regular role."),
-    ("raid_logs", "features", "Raid logs", "Reposting and tagging new WarcraftLogs reports."),
+    ("raid_logs", "features", "Raid logs", "Raid nights from WarcraftLogs reports: tagging them and finishing them."),
     ("raid_summary", "features", "Raid summaries", "The raid recap posted after each raid."),
     ("raid_tiers", "features", "Raid tiers", "Which raids count: for parses on applications, raid summaries and "
                                              "attendance. The list comes from WarcraftLogs."),
@@ -119,6 +119,10 @@ CATALOG: Dict[str, Entry] = {
     "GUILD_DISPLAY_NAME": Entry(
         "guild", "Guild name",
         "Shown at the top of the dashboard and on the login page. Empty: the Discord server's name."),
+    "GUILD_TIMEZONE": Entry(
+        "guild", "Time zone",
+        "Raid dates, the time raids finish on their own, and times in the bot's messages use this zone. A name "
+        "like Europe/Amsterdam or America/New_York."),
     "SERVER_REGION": Entry(
         "guild", "Region", "The region your guild plays in. Used for Blizzard and WarcraftLogs lookups.",
         choices=[("eu", "Europe"), ("us", "Americas & Oceania"), ("kr", "Korea"), ("tw", "Taiwan"),
@@ -253,10 +257,10 @@ CATALOG: Dict[str, Entry] = {
 
     # --- Attendance ------------------------------------------------------------------------
     "ATTENDANCE_CHANNEL_ID": Entry("attendance", "Attendance channel",
-                                   "Where the attendance overview and raider list are pinned."),
+                                   "Where the main raids that count and the attendance overview are posted."),
     "REGULAR_ROLE_ID": Entry("attendance", "Regular role", "The role given to members who raid regularly."),
-    "ORGANIZER_ROLE_ID": Entry("attendance", "Organizer role", "Members with this role can tag raid logs as main "
-                                                               "or alt raids."),
+    "ORGANIZER_ROLE_ID": Entry("attendance", "Organizer role", "Members with this role can tag raids as main "
+                                                               "or alt raids. Moderators always can."),
     "ATTENDANCE_WINDOW": Entry("attendance", "Raids that count",
                                "How many of the most recent main raids are looked at.", unit="raids"),
     "ATTENDANCE_MIN_ATTENDED": Entry("attendance", "Raids needed for Regular",
@@ -264,29 +268,22 @@ CATALOG: Dict[str, Entry] = {
                                      unit="raids"),
     "ATTENDANCE_MIN_KILLS_PER_LOG": Entry("attendance", "Boss kills to count as present",
                                           "How many boss kills in one raid count as attending it.", unit="kills"),
-    "ATTENDANCE_INCLUDE_BASELINE": Entry(
-        "attendance", "Assumed attendance after an excuse",
-        "When an excused member is counted again, they're treated as having attended this many raids for one "
-        "check.", unit="raids", advanced=True),
-    "ROSTER_FRESH_ACTIVITY_WINDOW": Entry(
-        "attendance", "Show new members active in the last",
-        "The raider list only shows new (non-Regular) members who attended one of this many recent raids.",
-        unit="raids", advanced=True),
 
     # --- Raid logs -------------------------------------------------------------------------------
     "RAID_LOGS_CHANNEL_ID": Entry("raid_logs", "WarcraftLogs channel",
-                                  "Where your WarcraftLogs webhook posts new reports."),
-    "RAID_LOGS_REPOST_CHANNEL_ID": Entry("raid_logs", "Repost channel",
-                                         "Where the bot reposts each report with tagging buttons. Empty: no "
-                                         "reposts."),
+                                  "Where your WarcraftLogs webhook posts new reports. The bot reads the links "
+                                  "and fetches the rest from WarcraftLogs. Empty: add reports on the Raids page."),
+    "RAID_LOGS_REPOST_CHANNEL_ID": Entry("raid_logs", "Raid-log channel",
+                                         "Where each raid night gets a message with its logs and the buttons to "
+                                         "tag and finish it. Empty: raids are only on the Raids page."),
     "RAID_LOG_AUTO_SUMMARIZE_TIME": Entry(
-        "raid_logs", "Finish summaries automatically at",
-        "Tagged raids that weren't summarized by hand are finished at this time (24-hour clock, Amsterdam "
-        "time).", unit="HH:MM"),
+        "raid_logs", "Finish raids automatically at",
+        "Raids tagged main or alt that weren't finished by hand are finished at this time on the day of the raid, "
+        "and untagged ones are closed (24-hour clock, the guild's time zone).", unit="HH:MM"),
     "RAID_LOG_DUPLICATE_WINDOW_MINUTES": Entry(
-        "raid_logs", "Treat reports as duplicates within",
-        "Two reports for the same raid started this close together are treated as one.", unit="minutes",
-        advanced=True),
+        "raid_logs", "Same raid when logs start within",
+        "Logs of the same raid started this close together go on one raid night (several people logging).",
+        unit="minutes", advanced=True),
 
     # --- Raid summaries ---------------------------------------------------------------------------
     "RAID_SUMMARY_FORUM_CHANNEL_ID": Entry(

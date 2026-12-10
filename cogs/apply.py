@@ -45,7 +45,6 @@ import logging
 import time
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, urlparse
-from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
@@ -55,6 +54,7 @@ import application_card
 import applications
 import bot_messages
 import config
+import guild_time
 import emoji_library
 import gear
 import icons
@@ -76,7 +76,6 @@ NOT_FOUND_TIMEOUT = 180    # waiting for the retry-name/continue-anyway choice
 FAILED_LOOKUP_WINDOW = 900  # seconds: APPLICATION_FAILED_LOOKUP_LIMIT names not found within this, then a pause
 NOTE_LIMIT = 1000          # characters in the applicant's note
 
-AMSTERDAM_TZ = ZoneInfo("Europe/Amsterdam")
 
 ARCHIVE_CONFIRMATION_KEY = "archive_confirmation"  # sentinel store key, not a real message id
 BLIZZARD_ROLES = {"tank": "Tank", "healer": "Healer", "dps": "DPS"}  # wow_api spec roles -> ours
@@ -677,7 +676,7 @@ class ApplyCog(commands.Cog):
 
     @staticmethod
     def _timestamp() -> str:
-        return discord.utils.utcnow().astimezone(AMSTERDAM_TZ).strftime("%Y-%m-%d %H:%M %Z")
+        return discord.utils.utcnow().astimezone(guild_time.zone()).strftime("%Y-%m-%d %H:%M %Z")
 
     async def _grant_role(self, guild, applicant, role_id, label, newly_assigned, already_had, reason):
         """Assigns role_id to applicant if not already present, tracking the

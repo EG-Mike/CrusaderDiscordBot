@@ -140,38 +140,24 @@ _REVIEW_EXPLAINER = (
 )
 
 _ATTENDANCE_EXPLAINER = (
-    "**The short version:** \n"
-    "After each main-raid manually add the log to the log list (no efficient way to do this "
-    "automatically, too many variables)\n"
-    "This will then be used to calculate attendance. \n"
-    "to be Regular-eligible, someone needs to have attended (killed at least `{min_kills}` boss) in "
-    "at least `{min_attended}` of the last `{window}` tagged main raids.\n"
+    "**How attendance works**\n"
+    "To be Regular-eligible, someone needs to be in at least `{min_kills}` boss kill(s) in `{min_attended}` "
+    "of the last `{window}` main raids.\n"
     "\n"
-    "When people join a raid with their alts (and we want that to count towards attendance, you "
-    "should add their character as an alt by using '/checkattendance link')**📋 Main Raid Log List** "
-    "- the list of raids that actually count. Only logs added here are used - nothing is "
-    "auto-detected from WarcraftLogs, so a random alt run or an off-night log never sneaks in. Use "
-    "the ➕ Add Log / ➖ Remove Log buttons (Remove asks for the #ID shown next to each entry), or "
-    "`/checkattendance addlog` / `removelog id:`.\n"
+    "**📋 Main raids**: the raids that count. When a log is started on WarcraftLogs it shows up in the "
+    "raid-log channel; tag it **Main raid** and it's counted once it's finished (by a moderator, or on its "
+    "own at the end of the day). **Add log** is for a main raid that never showed up there; **Remove log** "
+    "stops one counting.\n"
     "\n"
-    "**🧾 Raider Roster** - shows every Regular member, plus Fresh members who've actually shown up "
-    "in at least one of the last `{fresh_window}` logs (keeps this readable even with a large Fresh "
-    "population). Main character and any alts shown with class icons. If someone's Discord nickname "
-    "doesn't match their character name, fix it with `/checkattendance setmain`. Alts are added with "
-    "`/checkattendance link`\n"
+    "**Who is who**: every character someone has linked with `/character` counts, alts included. Someone "
+    "without a linked character is matched by their nickname and marked ⚠️ in the overview.\n"
     "\n"
-    ". The 🚫 Excused section at the bottom lists anyone sitting out attendance tracking (vacation, "
-    "break, etc.) - **+ Add player** asks for a name and reason; **- Remove player** asks for the "
-    "#ID next to their entry. `/checkattendance exclude name: reason:` offers real live name "
-    "suggestions as you type, if you'd rather use the command; removal by command is "
-    "`/checkattendance removeexcluded id:`.\n"
+    "**📊 Overview**: who can become Regular and who should be looked at. It updates by itself. "
+    "**Leave out** pauses someone's attendance (a holiday, a break); **Take back** counts them again and "
+    "excuses the main raids they missed meanwhile. A single raid can be excused with "
+    "`/checkattendance excuse`, or on the dashboard's Attendance page.\n"
     "\n"
-    "**📊 Attendance Overview** - the actual promotion/demotion discussion aid. Click Refresh (or run "
-    "`/checkattendance run`, which has no cooldown(DON'T ABUSE)) to recompute it against the current "
-    "log list.\n"
-    "\n"
-    "Every button here has a matching slash command too, if you'd rather type than click - "
-    "`/checkattendance` to see them all."
+    "Role changes are always done by hand: the overview is a discussion aid."
 )
 
 _APPLY_DIALOG = (
@@ -287,8 +273,6 @@ DEFINITIONS: List[Definition] = [
             Variable("min_attended", "Raids someone must attend to be Regular-eligible",
                      source=lambda: config.ATTENDANCE_MIN_ATTENDED),
             Variable("window", "How many recent main raids are counted", source=lambda: config.ATTENDANCE_WINDOW),
-            Variable("fresh_window", "Recent logs a Fresh member must appear in to be on the roster",
-                     source=lambda: config.ROSTER_FRESH_ACTIVITY_WINDOW),
         ],
         marker="attendance-explainer",
         feature="FEATURE_ATTENDANCE_ENABLED",

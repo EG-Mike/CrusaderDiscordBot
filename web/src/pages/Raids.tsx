@@ -1,0 +1,557 @@
+// Raid nights (webapi/raids_api.py, raid_nights.py): every WarcraftLogs
+// report becomes part of a raid night, several logs of one raid together.
+// Tag a night main, alt or other, finish it (players are read once and
+// stored, attendance follows), move logs between nights when the grouping
+// guessed wrong, and add a log the webhook never posted.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Trash2, Undo2, X } from "lucide-react";
+import { ApiError, api, type RaidKind, type RaidList, type RaidNight, type RaidNightDetail, type RaidStatus } from "../lib/api";
+import { useLive } from "../lib/live";
+import { shortDateTime, timeAgo, useNow } from "../lib/time";
+import { classColor } from "../lib/wow";
+import { SettingsLink } from "../components/SettingsLink";
+import { useToast } from "../components/Toast";
+import { Badge, Button, Dialog, EmptyState, SectionHeader, Segmented, Skeleton, cx } from "../components/ui";
+
+const KIND_LABEL: Record<RaidKind, string> = { untagged: "Untagged", main: "Main raid", alt: "Alt raid", other: "Other" };
+const KIND_TONE: Record<RaidKind, "gold" | "info" | "neutral" | "warn"> = { untagged: "warn", main: "gold", alt: "info", other: "neutral" };
+const STATUS_LABEL: Record<RaidStatus, string> = { open: "Open", processed: "Finished", closed: "Closed" };
+const STATUS_TONE: Record<RaidStatus, "ok" | "neutral" | "gold"> = { open: "gold", processed: "ok", closed: "neutral" };
+const TAGS = [["main", "Main raid"], ["alt", "Alt raid"], ["other", "Other"]] as const;
+
+function message(e: unknown, fallback: string) {
+  return e instanceof ApiError ? e.message : fallback;
+}
+
+function day(raidDate: string) {
+  const d = new Date(`${raidDate}T12:00:00`);
+  return {
+    weekday: d.toLocaleDateString(undefined, { weekday: "short" }),
+    date: d.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+  };
+}
+
+function time(iso: string | null) {
+  return iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null;
+}
+
+function NightRow({ night, active }: { night: RaidNight; active: boolean }) {
+  const d = day(night.raid_date);
+  const owners = [...new Set(night.reports.map((r) => r.owner).filter(Boolean))];
+  return (
+    <Link
+      to={`/raids/${night.id}`}
+      className={cx("flex items-center gap-3 px-4 py-3 transition md:px-5", active ? "bg-gold/10" : "hover:bg-raised/40")}
+      aria-current={active ? "page" : undefined}
+    >
+      <div className="w-12 shrink-0 text-center leading-tight">
+        <div className="text-2xs uppercase text-faint">{d.weekday}</div>
+        <div className="text-xs font-semibold">{d.date}</div>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="truncate font-medium">{night.zone_name ?? "Unknown raid"}</span>
+          <Badge tone={KIND_TONE[night.kind]}>{KIND_LABEL[night.kind]}</Badge>
+          {night.status !== "open" && <Badge tone={STATUS_TONE[night.status]}>{STATUS_LABEL[night.status]}</Badge>}
+        </div>
+        <div className="mt-0.5 truncate text-2xs text-faint">
+          {night.reports.length} log{night.reports.length === 1 ? "" : "s"}
+          {owners.length > 0 && ` · ${owners.join(", ")}`}
+          {night.status === "processed" && ` · ${night.players} players`}
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function AddLogDialog({
+  open,
+  onClose,
+  nightId,
+  onAdded,
+}: {
+  open: boolean;
+  onClose: () => void;
+  nightId?: number;
+  onAdded: (night: RaidNight) => void;
+}) {
+  const toast = useToast();
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setLink("");
+  }, [open]);
+  const add = async () => {
+    setBusy(true);
+    try {
+      const night = await api.post<RaidNight>("/api/raids/reports", { link, night_id: nightId ?? null });
+      toast("ok", `Added to ${night.label}.`);
+      onAdded(night);
+      onClose();
+    } catch (e) {
+      toast("error", message(e, "Couldn't add the log"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      title={nightId ? "Add a log to this raid night" : "Add a log"}
+      actions={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" onClick={add} loading={busy} disabled={!link.trim()}>Add</Button>
+        </>
+      }
+    >
+      <label className="block">
+        <span className="label">WarcraftLogs link</span>
+        <input
+          className="input mt-1.5 w-full"
+          value={link}
+          onChange={(e) => setLink(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && link.trim() && add()}
+          placeholder="https://.../reports/AbCd1234..."
+          autoFocus
+        />
+      </label>
+      <p className="mt-2 text-2xs text-faint">
+        {nightId
+          ? "For a log of this raid that wasn't picked up, e.g. one uploaded afterwards."
+          : "For a raid the WarcraftLogs channel never posted. It joins a raid night of the same raid and evening, or starts a new one."}
+      </p>
+    </Dialog>
+  );
+}
+
+function MoveDialog({
+  code,
+  from,
+  nights,
+  onClose,
+  onMoved,
+}: {
+  code: string | null;
+  from: RaidNight;
+  nights: RaidNight[];
+  onClose: () => void;
+  onMoved: (nightId: number) => void;
+}) {
+  const toast = useToast();
+  const [target, setTarget] = useState<string>("new");
+  const [busy, setBusy] = useState(false);
+  const options = nights.filter((n) => n.id !== from.id).slice(0, 20);
+  useEffect(() => setTarget("new"), [code]);
+  const move = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post<{ night: RaidNight; deleted: number | null }>(`/api/raids/reports/${code}/move`, {
+        night_id: target === "new" ? null : Number(target),
+      });
+      toast("ok", `Moved to ${r.night.label}${r.deleted ? "; the old raid night was empty and is gone" : ""}.`);
+      onMoved(r.night.id);
+      onClose();
+    } catch (e) {
+      toast("error", message(e, "Couldn't move the log"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      open={code !== null}
+      onClose={onClose}
+      busy={busy}
+      title="Move this log"
+      actions={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" onClick={move} loading={busy}>Move</Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-muted">Logs of one raid belong on one raid night. Move this one where it belongs:</p>
+      <div className="space-y-1.5">
+        <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 hover:bg-raised/40">
+          <input type="radio" name="target" className="accent-gold" checked={target === "new"} onChange={() => setTarget("new")} />
+          <span>A raid night of its own</span>
+        </label>
+        {options.map((n) => (
+          <label key={n.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 hover:bg-raised/40">
+            <input type="radio" name="target" className="accent-gold" checked={target === String(n.id)} onChange={() => setTarget(String(n.id))} />
+            <span className="min-w-0 flex-1 truncate">{n.label}</span>
+            <Badge tone={KIND_TONE[n.kind]}>{KIND_LABEL[n.kind]}</Badge>
+          </label>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onChanged: () => void }) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const now = useNow();
+  const [night, setNight] = useState<RaidNightDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [moving, setMoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    api
+      .get<RaidNightDetail>(`/api/raids/${id}`)
+      .then((r) => {
+        setNight(r);
+        setError(null);
+      })
+      .catch((e) => setError(message(e, "Couldn't load the raid night")));
+  }, [id]);
+  useEffect(() => {
+    setNight(null);
+    load();
+  }, [load]);
+  const { subscribe } = useLive();
+  useEffect(() => subscribe((e) => e.type === "raids.changed" && (e.id == null || e.id === id) && load()), [subscribe, load, id]);
+
+  const act = async (action: string, body?: unknown, done?: string) => {
+    setBusy(action);
+    try {
+      await api.post(`/api/raids/${id}/${action}`, body);
+      if (done) toast("ok", done);
+      load();
+      onChanged();
+    } catch (e) {
+      toast("error", message(e, "That didn't work"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const unexcuse = async (memberId: string) => {
+    try {
+      await api.del(`/api/attendance/excusals/${id}/${memberId}`);
+      load();
+    } catch (e) {
+      toast("error", message(e, "Couldn't take the excusal back"));
+    }
+  };
+
+  const remove = async () => {
+    if (!removing) return;
+    setBusy("remove");
+    try {
+      const r = await api.del<{ deleted: number | null }>(`/api/raids/reports/${removing}`);
+      toast("ok", r.deleted ? "Log removed; the raid night had no other logs and is gone." : "Log removed.");
+      setRemoving(null);
+      onChanged();
+      if (r.deleted) navigate("/raids");
+      else load();
+    } catch (e) {
+      toast("error", message(e, "Couldn't remove the log"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (error) {
+    return (
+      <div className="card">
+        <EmptyState icon={<CalendarDays className="h-6 w-6" />} title="Raid night not found">{error}</EmptyState>
+      </div>
+    );
+  }
+  if (!night) return <Skeleton className="h-96" />;
+
+  const canFinish = night.status === "open" && (night.kind === "main" || night.kind === "alt");
+  const cutoffPassed = new Date(night.cutoff_at).getTime() < now;
+
+  return (
+    <div className="space-y-4">
+      <section className="card">
+        <header className="flex flex-wrap items-start gap-3 border-b border-line px-4 py-3.5 md:px-5">
+          <Link to="/raids" className="mt-0.5 text-faint hover:text-fg lg:hidden" aria-label="Back to the raid nights">
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold">{night.label}</h2>
+            <div className="mt-1 flex flex-wrap gap-1.5">
+              <Badge tone={KIND_TONE[night.kind]}>{KIND_LABEL[night.kind]}</Badge>
+              <Badge tone={STATUS_TONE[night.status]}>{STATUS_LABEL[night.status]}</Badge>
+            </div>
+          </div>
+          {night.message_url && (
+            <a href={night.message_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-2xs text-gold hover:underline">
+              In Discord <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </header>
+        <div className="space-y-3 px-4 py-3.5 md:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented
+              label="Tag"
+              value={night.kind === "untagged" ? ("" as never) : (night.kind as "main" | "alt" | "other")}
+              options={TAGS}
+              onChange={(kind) => kind !== night.kind && act("tag", { kind }, `Tagged ${KIND_LABEL[kind].toLowerCase()}.`)}
+            />
+            {night.status === "open" && night.kind !== "untagged" && (
+              <Button variant="ghost" icon={<Undo2 className="h-3.5 w-3.5" />} onClick={() => act("reset")} loading={busy === "reset"}>
+                Reset
+              </Button>
+            )}
+            <span className="ml-auto flex gap-2">
+              {canFinish && (
+                <Button variant="primary" icon={<CheckCircle2 className="h-4 w-4" />} onClick={() => act("finish", undefined, "Finished.")} loading={busy === "finish"}>
+                  Finish raid
+                </Button>
+              )}
+              {night.status === "processed" && (
+                <Button icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={() => act("recount", undefined, "Read again.")} loading={busy === "recount"}>
+                  Read logs again
+                </Button>
+              )}
+            </span>
+          </div>
+          <p className="text-2xs text-faint">
+            {night.status === "open" && night.kind === "untagged" && `Tag it, or it's closed at ${list.cutoff}. `}
+            {night.status === "open" && night.kind === "other" && `It's closed at ${list.cutoff}; "Other" raids aren't finished. `}
+            {canFinish &&
+              (cutoffPassed
+                ? "Its finish time has passed; it's finished on the next check, or click Finish raid. "
+                : `Finishes on its own at ${list.cutoff} (${list.timezone}), or click Finish raid when the raid is over. `)}
+            {night.status === "closed" && "Closed at the cutoff without a raid tag. Tag it to open it again. "}
+            {night.status === "processed" &&
+              `Finished by ${night.processed_by ?? `the ${list.cutoff} cutoff`}${night.processed_at ? ` ${timeAgo(night.processed_at, now)}` : ""}. ` +
+                (night.kind === "main" ? "Counts for attendance. " : "Doesn't count for attendance. ")}
+            {night.status === "processed" && night.kind === "main" && list.summaries && "The raid summary button was posted for moderators."}
+          </p>
+          {night.players_error && <p className="text-2xs text-crimson">{night.players_error}</p>}
+        </div>
+      </section>
+
+      <section className="card">
+        <header className="flex items-center gap-2 border-b border-line px-4 py-3 md:px-5">
+          <span className="label">Logs</span>
+          <Badge>{night.reports.length}</Badge>
+          <Button variant="ghost" className="ml-auto" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setAdding(true)}>
+            Add a log
+          </Button>
+        </header>
+        <ul className="divide-y divide-line">
+          {night.reports.map((r) => {
+            const live = !r.end || r.end === r.start;
+            return (
+              <li key={r.code} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 md:px-5">
+                <FileText className="h-4 w-4 shrink-0 text-faint" />
+                <div className="min-w-0 flex-1">
+                  <a href={r.url} target="_blank" rel="noreferrer" className="font-medium hover:text-gold hover:underline">
+                    {r.title || r.code}
+                  </a>
+                  {night.primary_code === r.code && night.reports.length > 1 && <Badge tone="gold" className="ml-2">most kills</Badge>}
+                  <div className="text-2xs text-faint">
+                    {r.owner ? `Logged by ${r.owner}` : r.added_by ? `Added by ${r.added_by}` : "From the WarcraftLogs channel"}
+                    {r.start && ` · ${time(r.start)}`}
+                    {r.end && !live && `–${time(r.end)}`}
+                    {r.zone_name && r.zone_name !== night.zone_name && ` · ${r.zone_name}`}
+                  </div>
+                </div>
+                {live && night.status === "open" && <Badge tone="info">live</Badge>}
+                <span className="flex gap-1">
+                  <button type="button" className="rounded p-1.5 text-faint hover:bg-raised hover:text-fg" title="Move to another raid night" aria-label={`Move ${r.title || r.code}`} onClick={() => setMoving(r.code)}>
+                    <MoveRight className="h-4 w-4" />
+                  </button>
+                  <button type="button" className="rounded p-1.5 text-faint hover:bg-raised hover:text-crimson" title="Remove" aria-label={`Remove ${r.title || r.code}`} onClick={() => setRemoving(r.code)}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {night.kind === "main" && night.excused.length > 0 && (
+        <section className="card">
+          <header className="flex items-center gap-2 border-b border-line px-4 py-3 md:px-5">
+            <span className="label">Excused</span>
+            <Badge>{night.excused.length}</Badge>
+          </header>
+          <ul className="divide-y divide-line">
+            {night.excused.map((e) => (
+              <li key={e.member.id} className="flex items-center gap-3 px-4 py-2 md:px-5">
+                <span className="font-medium">{e.member.name ?? "Left the server"}</span>
+                <span className="min-w-0 flex-1 truncate text-2xs text-faint">{e.reason}</span>
+                <button type="button" className="rounded p-1 text-faint hover:text-crimson" aria-label={`Take back ${e.member.name}'s excusal`} onClick={() => unexcuse(e.member.id)}>
+                  <X className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {night.status === "processed" && (
+        <section className="card">
+          <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 md:px-5">
+            <span className="label">In the boss kills</span>
+            <Badge>{night.player_list.length}</Badge>
+            {night.players_at && <span className="ml-auto text-2xs text-faint">read {shortDateTime(night.players_at, now)}</span>}
+          </header>
+          {night.player_list.length === 0 ? (
+            <p className="px-4 py-3 text-faint md:px-5">Nobody: the logs have no boss kills.</p>
+          ) : (
+            <ul className="grid grid-cols-1 gap-x-6 px-4 py-2 sm:grid-cols-2 md:px-5">
+              {night.player_list.map((p) => (
+                <li key={p.name} className="flex items-center gap-2 py-1">
+                  <span className="min-w-0 truncate font-medium" style={{ color: classColor(night.classes, p.class_id) }}>{p.name}</span>
+                  <span className="text-2xs tabular-nums text-faint">{p.kills} kill{p.kills === 1 ? "" : "s"}</span>
+                  <span className="ml-auto truncate text-2xs">
+                    {p.member ? <span className="text-muted">{p.member.name ?? "left the server"}</span> : <span className="text-faint">not linked</span>}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      <AddLogDialog open={adding} onClose={() => setAdding(false)} nightId={night.id} onAdded={() => { load(); onChanged(); }} />
+      <MoveDialog code={moving} from={night} nights={list.nights} onClose={() => setMoving(null)} onMoved={(to) => { onChanged(); navigate(`/raids/${to}`); }} />
+      <Dialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        busy={busy === "remove"}
+        title="Remove this log?"
+        actions={
+          <>
+            <Button variant="ghost" onClick={() => setRemoving(null)} disabled={busy === "remove"}>Cancel</Button>
+            <Button variant="danger" onClick={remove} loading={busy === "remove"}>Remove</Button>
+          </>
+        }
+      >
+        <p className="text-muted">
+          The log is taken off this raid night (it stays on WarcraftLogs).{" "}
+          {night.reports.length === 1 ? "It's the night's only log, so the raid night goes too." : "Read the logs again afterwards to update the players."}
+        </p>
+      </Dialog>
+    </div>
+  );
+}
+
+export default function RaidsPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const selected = id ? Number(id) : null;
+  const [list, setList] = useState<RaidList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [filter, setFilter] = useState<"all" | "main" | "open">("all");
+
+  const load = useCallback(() => {
+    api
+      .get<RaidList>("/api/raids")
+      .then((r) => {
+        setList(r);
+        setError(null);
+      })
+      .catch((e) => setError(message(e, "Couldn't load the raids")));
+  }, []);
+  useEffect(load, [load]);
+  const { subscribe } = useLive();
+  useEffect(() => subscribe((e) => e.type === "raids.changed" && load()), [subscribe, load]);
+
+  const shown = useMemo(
+    () => (list?.nights ?? []).filter((n) => filter === "all" || (filter === "main" ? n.kind === "main" : n.status === "open")),
+    [list, filter],
+  );
+
+  return (
+    <>
+      <SectionHeader
+        eyebrow="Raids"
+        title="Raid nights"
+        description="Every WarcraftLogs log, grouped per raid. Tag a raid, finish it, and fix logs that ended up on the wrong night."
+        actions={
+          list && (
+            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
+              Add a log
+            </Button>
+          )
+        }
+      />
+      {error ? (
+        <div className="card">
+          <EmptyState icon={<CalendarDays className="h-6 w-6" />} title="Raids aren't available">{error}</EmptyState>
+        </div>
+      ) : !list ? (
+        <Skeleton className="h-96" />
+      ) : (
+        <>
+          {(!list.wcl_ready || !list.source_channel || !list.repost_channel) && (
+            <div className="card mb-4 space-y-1 px-4 py-3 text-xs md:px-5">
+              {!list.wcl_ready && (
+                <p className="text-crimson">
+                  WarcraftLogs isn't set up, so logs can't be read.{" "}
+                  <SettingsLink to="/settings?group=api_keys" className="text-gold hover:underline">Add the key</SettingsLink>
+                </p>
+              )}
+              {!list.source_channel && (
+                <p className="text-muted">
+                  No WarcraftLogs channel is set, so new logs aren't picked up by themselves; add them here.{" "}
+                  <SettingsLink to="/settings?group=raid_logs#RAID_LOGS_CHANNEL_ID" className="text-gold hover:underline">Set the channel</SettingsLink>
+                </p>
+              )}
+              {!list.repost_channel && (
+                <p className="text-muted">
+                  No raid-log channel is set, so raids get no message with buttons in Discord.{" "}
+                  <SettingsLink to="/settings?group=raid_logs#RAID_LOGS_REPOST_CHANNEL_ID" className="text-gold hover:underline">Set the channel</SettingsLink>
+                </p>
+              )}
+            </div>
+          )}
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+            <section className={cx("card self-start", selected !== null && "hidden lg:block")}>
+              <header className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 md:px-5">
+                <Segmented
+                  label="Show"
+                  value={filter}
+                  options={[["all", "All"], ["main", "Main raids"], ["open", "Open"]] as const}
+                  onChange={setFilter}
+                />
+              </header>
+              {shown.length === 0 ? (
+                <p className="px-4 py-6 text-center text-faint md:px-5">
+                  {list.nights.length === 0
+                    ? "No raids yet. They appear when a log is started on WarcraftLogs, or add one."
+                    : "No raid nights to show here."}
+                </p>
+              ) : (
+                <nav className="divide-y divide-line" aria-label="Raid nights">
+                  {shown.map((n) => (
+                    <NightRow key={n.id} night={n} active={n.id === selected} />
+                  ))}
+                </nav>
+              )}
+            </section>
+            {selected !== null ? (
+              <NightDetail key={selected} id={selected} list={list} onChanged={load} />
+            ) : (
+              <div className="card hidden self-start lg:block">
+                <EmptyState icon={<CalendarDays className="h-6 w-6" />} title="Pick a raid night">
+                  Logs of the same raid started close together are put on one raid night. Raids tagged main or alt are finished at{" "}
+                  {list.cutoff} ({list.timezone}) if nobody finished them before.
+                </EmptyState>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+      <AddLogDialog open={adding} onClose={() => setAdding(false)} onAdded={(n) => { load(); navigate(`/raids/${n.id}`); }} />
+    </>
+  );
+}

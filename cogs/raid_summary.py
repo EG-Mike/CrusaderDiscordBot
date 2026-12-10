@@ -168,13 +168,13 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 import config
+import guild_time
 import gear
 import icons
 import gargul_loot
@@ -224,10 +224,6 @@ DEFAULT_QUALITY_EMOJI = "⬜"
 # Rank -> medal emoji for the damage/death leaderboards (1st-5th place).
 RANK_MEDALS = ["🥇", "🥈", "🥉", "🏅", "🏅"]
 
-# Same guild-local timezone convention already used elsewhere (see
-# cogs/apply.py's AMSTERDAM_TZ) - raid start/end clock times are far more
-# readable in local time than UTC.
-AMSTERDAM_TZ = ZoneInfo("Europe/Amsterdam")
 
 # Conservative budget per forum-thread message - see the module docstring's
 # note on Components V2's ~4000-char/40-component caps.
@@ -464,7 +460,7 @@ class RaidSummaryOptionsView(discord.ui.View):
                 discord.SelectOption(
                     label=entry["label"],
                     value=entry["report_code"],
-                    description=entry["created_at"].astimezone(AMSTERDAM_TZ).strftime("%b %d, %H:%M"),
+                    description=entry["created_at"].astimezone(guild_time.zone()).strftime("%b %d, %H:%M"),
                 )
                 for entry in log_entries
             ]
@@ -1634,10 +1630,10 @@ class RaidSummaryCog(commands.Cog):
             raid_duration_ms = summary["end_time"] - first_pull_absolute_ms
             report_date = datetime.fromtimestamp(first_pull_absolute_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
             first_pull_clock = (
-                datetime.fromtimestamp(first_pull_absolute_ms / 1000, tz=timezone.utc).astimezone(AMSTERDAM_TZ).strftime("%H:%M")
+                datetime.fromtimestamp(first_pull_absolute_ms / 1000, tz=timezone.utc).astimezone(guild_time.zone()).strftime("%H:%M")
             )
             raid_end_clock = (
-                datetime.fromtimestamp(summary["end_time"] / 1000, tz=timezone.utc).astimezone(AMSTERDAM_TZ).strftime("%H:%M")
+                datetime.fromtimestamp(summary["end_time"] / 1000, tz=timezone.utc).astimezone(guild_time.zone()).strftime("%H:%M")
             )
             duration_line = (
                 f"🕐 First pull: **{first_pull_clock}** · Raid ended: **{raid_end_clock}** · "

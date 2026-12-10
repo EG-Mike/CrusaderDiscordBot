@@ -74,6 +74,18 @@ def guild_url(guild_id) -> str:
 # to keep their own identical copy of this regex/function; kept here since
 # it's WCL-specific, not generic Discord-bot logic).
 REPORT_LINK_RE = re.compile(r"(?:reports/|^)([A-Za-z0-9]{8,20})(?:[/#].*)?$")
+REPORT_CODE_RE = re.compile(r"[A-Za-z0-9]{8,20}")
+# A report link anywhere in a message (any WarcraftLogs site).
+REPORT_URL_IN_TEXT_RE = re.compile(r"warcraftlogs\.com/reports/([A-Za-z0-9]{8,20})")
+
+
+def report_codes_in(text: str) -> list:
+    """Every WarcraftLogs report code linked in `text`, first seen first."""
+    found = []
+    for code in REPORT_URL_IN_TEXT_RE.findall(text or ""):
+        if code not in found:
+            found.append(code)
+    return found
 
 
 def extract_report_code(link: str) -> str:
@@ -389,6 +401,12 @@ query Zones {
 REPORT_ZONE_QUERY = """
 query ReportZone($code: String!) {
   reportData { report(code: $code) { title startTime endTime zone { id name } } }
+}
+"""
+
+REPORT_INFO_QUERY = """
+query ReportInfo($code: String!) {
+  reportData { report(code: $code) { title startTime endTime zone { id name } owner { name } } }
 }
 """
 
@@ -1192,6 +1210,29 @@ class WarcraftLogsClient:
         data = await self._query(REPORT_ZONE_QUERY, {"code": report_code})
         zone = (((data.get("reportData") or {}).get("report")) or {}).get("zone")
         return {"id": zone.get("id"), "name": zone.get("name")} if zone else None
+
+    async def get_report_info(self, report_code: str) -> Optional[dict]:
+        """A report's {"title", "owner", "zone_id", "zone_name", "start_ms",
+        "end_ms"} (any can be None; end_ms is 0 or None while it's live),
+        or None when WarcraftLogs has no such report. One cheap request,
+        never cached: it's read to see how far a live report has got."""
+        data = await self._query(REPORT_INFO_QUERY, {"code": report_code})
+        report = (data.get("reportData") or {}).get("report")
+        if not report:
+            return None
+        zone = report.get("zone") or {}
+        return {"title": report.get("title"), "owner": (report.get("owner") or {}).get("name"),
+                "zone_id": zone.get("id"), "zone_name": zone.get("name"),
+                "start_ms": report.get("startTime"), "end_ms": report.get("endTime")}
+
+    def summary_is_older_than(self, report_code: str, end_ms: Optional[int]) -> bool:
+        """True when the cached summary of a report was read before the
+        report reached `end_ms` (a live log read mid-raid), so it should be
+        read again."""
+        cached = self._report_cache.get(report_code)
+        if not cached or not end_ms:
+            return False
+        return (cached.get("end_time") or 0) < end_ms
 
     async def get_report_role_composition(self, report_code: str) -> dict:
         """

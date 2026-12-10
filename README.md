@@ -330,16 +330,12 @@ Every poll carries the footer from `config.POLL_FOOTER`.
 | `/announce` | Draft an announcement in the sandbox channel, with Edit/Publish buttons. |
 | `/lookup <name> [public]` | Look up any character on Blizzard, shown like an application card: portrait, level, item level, talents, what's worth a look, stats, professions, gear and where it stands on the guild roster. Only you see it unless `public`. |
 | `/applications archive` | Move all approved/denied applications to the archive channel (also on the dashboard's Applications page). |
-| `/checkattendance run` | Generate/refresh the attendance overview (no cooldown). |
-| `/checkattendance addlog <date> <tier> <link>` | Add a main-raid log to the tracked list. |
-| `/checkattendance removelog <id>` | Remove a log from the tracked list by its `#ID`. |
-| `/checkattendance link <main> <alt>` | Link an alt character to a main, for attendance purposes. |
-| `/checkattendance removealt <alt>` | Remove a previously linked alt. |
-| `/checkattendance setmain <member> <character>` | Override a member's main character name. |
-| `/checkattendance removemain <member>` | Remove a member's main-name override. |
-| `/checkattendance links <member>` | Debug: show a member's resolved main name and linked alts. |
-| `/checkattendance exclude <name> <reason>` | Excuse a player from attendance tracking. |
-| `/checkattendance removeexcluded <id>` | Remove a player from the excused list by its `#ID`. |
+| `/checkattendance run` | Update the attendance overview now. |
+| `/checkattendance addlog <link>` | Add a main raid by its WarcraftLogs link (for a raid the raid-log channel never got). It's tagged Main raid and finished. |
+| `/checkattendance removelog <raid>` | Stop counting a main raid (it's tagged Other), by its `#` in the main raids list. |
+| `/checkattendance excuse <member> <raid> [reason]` | Excuse a member for one main raid: it counts as attended. |
+| `/checkattendance exclude <member> [reason]` | Leave a member out of attendance for a while (a holiday, a break). |
+| `/checkattendance include <member>` | Count them again; the main raids they missed meanwhile are excused. |
 | `/raidsummary` (dropdowns for tier/clear status/raid type/report, then a modal for report-link fallback/loot/note/media) | Post a raid summary thread to the raid-summary forum (loot can be pasted directly, added later, or - for an unusually large export - uploaded as a file via the thread's Add/Update Loot button). |
 | `/raidsummary-refresh-cache <tier>` | Re-fetch every already-imported report for a tier from WCL, e.g. after changing `config.EXCLUDED_ENCOUNTER_IDS`. Never touches an already-posted summary message. |
 | `/raidsummary-refresh-report <report>` | Force-refetch ONE report from WCL before posting/regenerating its summary, without waiting for the next full cache refresh. |
@@ -372,7 +368,7 @@ extension list, just flip the flag and restart:
 | `FEATURE_EMOJI_ADMIN_ENABLED` | (dashboard) | adding/deleting emoji on the dashboard |
 | `FEATURE_ATTENDANCE_ENABLED` | `cogs/attendance.py` | `/checkattendance` and all its subcommands |
 | `FEATURE_RAID_SUMMARY_ENABLED` | `cogs/raid_summary.py` | `/raidsummary` and every `raidsummary-*` command |
-| `FEATURE_RAID_LOGS_ENABLED` | `cogs/raid_logs.py` | the #logs tagging/auto-Summarize automation (section 11 below) |
+| `FEATURE_RAID_LOGS_ENABLED` | `cogs/raid_logs.py` | raid nights: reading WarcraftLogs links, tagging and finishing raids (section 11 below) |
 | `FEATURE_TIER_RETROSPECTIVE_ENABLED` | `cogs/tier_retrospective.py` | `/tier-recap` |
 | `FEATURE_POLLS_ENABLED` | `cogs/polls.py` | `/poll create` and every poll's buttons |
 | `FEATURE_ROSTER_ENABLED` | `cogs/roster.py` | the guild roster: syncing with Blizzard, `/character`, and the roster kept posted in a channel |
@@ -381,8 +377,8 @@ extension list, just flip the flag and restart:
 | `FEATURE_WEB_DASHBOARD_ENABLED` | `cogs/web_dashboard.py` | the web dashboard (**off** by default, see "Web dashboard" below) |
 
 Two of these lean on another cog to actually do anything:
-`FEATURE_RAID_LOGS_ENABLED` needs both `FEATURE_RAID_SUMMARY_ENABLED` and
-`FEATURE_ATTENDANCE_ENABLED` on, and `FEATURE_TIER_RETROSPECTIVE_ENABLED`
+`FEATURE_ATTENDANCE_ENABLED` needs `FEATURE_RAID_LOGS_ENABLED` on (main
+raids come from raid nights), and `FEATURE_TIER_RETROSPECTIVE_ENABLED`
 needs `FEATURE_RAID_SUMMARY_ENABLED` on (it reads that cog's cached
 report data). Neither combination crashes if you get it wrong - the
 dependent cog still loads, its commands just no-op with an explanatory
@@ -657,7 +653,7 @@ value:
 | `FRESH_ROLE_ID` | The role granted on approval |
 | `MOD_ROLE_ID` | Who can approve/deny/reset/edit announcements (in addition to anyone with `Manage Roles`) |
 | `SERVER_REGION` | Your region (eu, us, ...). `SERVER_SLUG` still works for a guild that isn't on WarcraftLogs, see step 5 |
-| `ATTENDANCE_CHANNEL_ID` | The channel for the three pinned attendance-check messages - required for `/checkattendance` (see `cogs/attendance.py`) |
+| `ATTENDANCE_CHANNEL_ID` | The channel for the attendance explainer, the main raids that count and the overview (see section 11). Without it, attendance is on the dashboard only |
 | `MODERATOR_CHANNEL_ID` | Optional - your general moderator chat. Every Attendance Overview refresh that has a real acting user/label also mirrors the overview here, on top of the pinned post in `ATTENDANCE_CHANNEL_ID`. Leave blank to skip |
 
 Never commit the real `.env` anywhere - only `.env.example` (no secrets) is
@@ -729,51 +725,51 @@ which is why the DM also includes a plain-text fallback instruction.
    `wowhead.py`) - if they keep coming back as "Item #NNNNN" placeholders,
    test a single known item ID first.
 
-### 11. Raid log tagging & attendance automation (optional, for `cogs/raid_logs.py`)
+### 11. Raid nights and attendance (optional, `cogs/raid_logs.py`, `cogs/attendance.py`)
 
-Turns the post-raid #attendance-check checklist (attach the log, refresh
-roster, refresh overview, notify the mods, run `/raidsummary`) into
-tag-the-log-once-and-click-Summarize. Needs `RAID_LOGS_CHANNEL_ID` (step 10
-above) AND a second channel:
+Every WarcraftLogs report becomes part of a **raid night**: the logs of one
+raid together (several people often log the same raid). A night is tagged
+Main raid, Alt raid or Other and then finished: the bot reads who was in its
+boss kills from every log and stores it, so attendance never asks
+WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
+**Attendance** pages.
 
-1. **Hide `RAID_LOGS_CHANNEL_ID`'s channel from members** - deny `View
-   Channel` for `@everyone` there, but make sure the bot's own role can
-   still see it (and that your WCL-report-posting webhook/app can still
-   post to it). This bot never attaches buttons to that channel's own
-   messages (it doesn't own them - a third-party app posts there); it only
-   reads them.
-2. Create a second, **visible** channel - this is where the bot reposts a
-   cleaned-up version of each new log (reporter, when it started, the
-   zone, a link - deliberately not the Wipefest tool link or `/listen`
-   instructions some third-party posts include) with its own tagging
-   buttons attached.
-3. Set `RAID_LOGS_REPOST_CHANNEL_ID` in `.env` to that second channel's ID.
-   Leave it blank to disable this whole feature - `RAID_LOGS_CHANNEL_ID`
-   and `/raidsummary`'s picker keep working standalone either way.
-4. Make sure `config.ORGANIZER_ROLE_ID` matches your real Organizer role -
-   tagging a log (Main Raid/Alt Raid/Other) and Reset are Organizer-only;
-   Summarize (manual or the daily auto-complete) stays moderator-only, same
-   gate as everything else in this bot.
-5. `config.RAID_LOG_AUTO_SUMMARIZE_TIME` (default `"23:59"`, Europe/
-   Amsterdam) is the daily cutoff past which a tagged-but-not-yet-
-   Summarized log auto-runs the automatable part of Summarize (attendance
-   attach/refresh/notify for a Main Raid tag - the Gargul loot paste always
-   still needs a moderator, so "Post Raid Summary" is left as a button
-   either way). `config.RAID_LOG_DUPLICATE_WINDOW_MINUTES` (default `20`)
-   controls how close together two "started a new report" posts for the
-   same zone have to be before the second one is folded into the first
-   instead of getting its own repost - see `cogs/raid_logs.py`'s module
-   docstring for why this exists (multiple people starting a live log for
-   the same raid at once) and how it degrades (never silently discarded -
-   folded into the existing message as "also started by X"). Set
-   `MODERATOR_CHANNEL_ID` (step 6 above) if you also want every attendance
-   overview refresh - automatic or manual - mirrored to your mod chat.
-6. **Before relying on it**, watch the first real log come through: the
-   #logs embed parsing (`_parse_source_embed` in `cogs/raid_logs.py`) was
-   written against one real example post, not verified against every
-   layout your specific webhook/app might use - see that function's
-   docstring. A parsing miss just means a blank reporter/description, never
-   a crash - but it's worth a glance the first time.
+1. **WarcraftLogs channel** (Settings, Features, Raid logs): the channel your
+   WarcraftLogs webhook posts "started a new report" in. Hide it from members
+   (deny View Channel for @everyone, keep it for the bot's role). The bot only
+   takes the report link from those posts and reads the title, who logs it,
+   the raid and the start time from WarcraftLogs itself (one small request).
+   Without it, add logs on the Raid nights page.
+2. **Raid-log channel** (same place), visible to raiders: one message per
+   raid night, listing its logs, with the buttons to tag it (organizers:
+   the Organizer role, and moderators) and Finish raid (moderators).
+3. **Same raid, one night**: a log joins an open night of the same date and
+   raid when it starts within "Same raid when logs start within" (20 minutes)
+   of one of its logs. A wrong guess is fixed on the Raid nights page (move a
+   log to another night, or a night of its own).
+4. **Finishing**: Finish raid, or on its own at "Finish raids automatically
+   at" (23:59) in the guild's time zone (Settings, Guild, Time zone).
+   Finishing a main raid updates attendance; a main or alt raid then gets the
+   "Post raid summary" button in the moderator channel (the loot paste needs
+   a person). Nights still untagged or Other at that time are closed; tagging
+   one later on the dashboard opens it again.
+5. **Attendance channel** (Settings, Features, Attendance): the explainer, the
+   main raids that count, and the overview (who can become Regular, who's
+   below the threshold, who is left out, and characters in the raids that
+   aren't linked to anyone). Who is who comes from the guild roster's links
+   (`/character`): every linked character counts, alts included; members
+   without one are matched by nickname and marked ⚠️.
+
+WarcraftLogs points: finishing a night reads each of its logs once (about
+27 points for a full raid), reused by the raid summary. Attendance costs
+nothing after that.
+
+Upgrading from the TBC version: the old attendance log list, alt links,
+main-name overrides and excused names are left in the data store but no
+longer used (those reports are on the TBC WarcraftLogs site, and the names
+were guesses); link characters with `/character` instead. Old raid-log
+messages answer that they can't be changed any more. The old "raider
+roster" message in the attendance channel is deleted on start.
 
 ### 12. Install and run
 
@@ -1236,16 +1232,16 @@ icons.py             - shared icon resolution (guild emoji + auto-provisioned ap
 cogs/
   apply.py           - the whole guild-application feature (self-contained)
   announcements.py   - the whole announcement feature (self-contained)
-  attendance.py      - the whole attendance-tracking feature (self-contained)
+  attendance.py      - the attendance channel's messages and /checkattendance
+                        (rules in raid_attendance.py)
   raid_summary.py    - the whole raid-summary feature (self-contained)
   tier_retrospective.py - /tier-recap, an end-of-tier stats recap built entirely from
                         data raid_summary.py already cached (see its own module docstring)
   audit_log.py       - who-did-what audit log file (on_interaction)
   web_dashboard.py   - starts the web dashboard server (off by default)
-  raid_logs.py       - raid log tagging + attendance/raidsummary automation
-                        (self-contained; reuses raid_summary.py's
-                        RaidSummaryOptionsView and attendance.py's
-                        addlog/refresh methods directly, cross-cog)
+  raid_logs.py       - raid nights in Discord: reads report links, one message
+                        per night with tag/finish buttons, the daily cutoff
+                        (data in raid_nights.py)
 ```
 
 **Adding a new feature later** (e.g. attendance tracking): create a new
@@ -1325,14 +1321,9 @@ when adding a new persistent component elsewhere.
   fights instead of kills - lower risk than the other best-effort pieces
   above, but still worth a glance the first time a report with real wipes
   goes through it.
-- **`cogs/raid_logs.py`'s #logs embed parsing needs the same kind of live
-  check.** `_parse_source_embed` was written against one real example post,
-  matching the exact "X started a new report" / zone line / Tools+Wipefest
-  field / `/listen`-block layout seen at the time - not against every shape
-  that webhook/app might use. A parsing miss degrades gracefully (a blank
-  reporter/description, never a crash) as long as the WCL report link
-  itself is still found somewhere in the embed - but watch the first few
-  real reposts to confirm reporter/description come through correctly.
+- **`cogs/raid_logs.py` only needs the report link** from the WarcraftLogs
+  channel's posts (anywhere in the text or embed); everything else is read
+  from WarcraftLogs, so the webhook's layout doesn't matter.
   Duplicate-live-log folding (`_find_duplicate_entry`) is a same-zone-text
   + time-window heuristic, not a guarantee - it only ever folds a match
   into the existing repost (never silently drops one), so a false negative
