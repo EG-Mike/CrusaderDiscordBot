@@ -30,7 +30,7 @@ class CatalogTests(unittest.TestCase):
         for key, entry in catalog.CATALOG.items():
             if entry.choices:
                 default = getattr(deployment, key)
-                allowed = [v for v, _ in entry.choices]
+                allowed = [v for v, _ in (entry.choices() if callable(entry.choices) else entry.choices)]
                 for value in (default if entry.widget == "choice_list" else [default]):
                     self.assertIn(value, allowed, key)
 

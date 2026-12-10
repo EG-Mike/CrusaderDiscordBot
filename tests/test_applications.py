@@ -324,6 +324,77 @@ class InChannelFlowTests(Setup, unittest.IsolatedAsyncioTestCase):
         self.assertIn("decided in the meantime", await self.cog._update_note(MESSAGE_ID, "late", []))
 
 
+class KnownCharacterTests(Setup, DatabaseTestCase, unittest.IsolatedAsyncioTestCase):
+    """Only characters Blizzard knows can apply (APPLICATION_REQUIRE_KNOWN_CHARACTER),
+    and names that aren't found are limited per person."""
+
+    def setUp(self):
+        super().setUp()
+        self._config = mock.patch.multiple(config, **CONFIG, APPLICATION_REQUIRE_KNOWN_CHARACTER=True,
+                                           APPLICATION_FAILED_LOOKUP_LIMIT=2, GAME_VERSION="forever",
+                                           SERVER_REGION="eu", GUILD_ROSTER_GUILD="Encore")
+        self._config.start()
+        self.make()
+        self.bot.blizzard = object()
+        self.cog._reference = mock.AsyncMock(return_value=({5: "Priest"}, {"by_name": {}, "by_id": {}}))
+        self.cog._choose_specs = mock.AsyncMock()
+        self._fetch = mock.patch.object(apply.gear, "fetch",
+                                        mock.AsyncMock(side_effect=apply.gear.GearError("no profile")))
+        self._fetch.start()
+
+    def tearDown(self):
+        self._fetch.stop()
+        self._config.stop()
+        super().tearDown()
+
+    def interaction(self):
+        return SimpleNamespace(user=SimpleNamespace(id=111), guild=self.guild,
+                               followup=SimpleNamespace(send=mock.AsyncMock()))
+
+    async def run_flow(self, interaction, name):
+        try:  # an unknown name waits for the applicant's answer; the message is what matters here
+            await apply.asyncio.wait_for(self.cog._run_application_flow(interaction, name), 0.2)
+        except apply.asyncio.TimeoutError:
+            pass
+
+    async def test_unknown_character_cannot_continue(self):
+        interaction = self.interaction()
+        await self.run_flow(interaction, "Nobody Here")
+        kwargs = interaction.followup.send.await_args.kwargs
+        self.assertIn("log out of the game once", interaction.followup.send.await_args.args[0])
+        self.assertEqual([b.label for b in kwargs["view"].children], ["Re-enter character name"])
+        self.cog._choose_specs.assert_not_awaited()
+
+        with mock.patch.object(config, "APPLICATION_REQUIRE_KNOWN_CHARACTER", False):
+            interaction = self.interaction()
+            await self.run_flow(interaction, "Nobody Here")
+            self.assertEqual(len(interaction.followup.send.await_args.kwargs["view"].children), 2)
+
+    async def test_failed_lookups_are_limited(self):
+        for _ in range(2):
+            await self.run_flow(self.interaction(), "Nobody Here")
+        self.assertGreater(self.cog.lookup_pause(111), 0)
+        interaction = self.interaction()
+        await self.run_flow(interaction, "Nobody Here")
+        self.assertIn("Too many names", interaction.followup.send.await_args.args[0])
+        self.assertEqual(apply.gear.fetch.await_count, 2)  # Blizzard isn't asked again
+        self.assertEqual(self.cog.lookup_pause(222), 0)  # someone else isn't affected
+
+    async def test_guild_member_with_hidden_profile_can_apply(self):
+        import db
+        import roster
+        game, region = roster._scope()
+        db.execute("INSERT INTO roster_characters (game, region, character_id, slug, name, surname, class_id, level, "
+                   "guild_slug, created_at, updated_at) VALUES (?, ?, 19222090, 'chadow-baddyxx', 'Chadow', "
+                   "'Baddyxx', 5, 60, 'encore', 'x', 'x')", (game, region))
+        self.bot.get_cog = lambda name: object() if name == "RosterCog" else None
+        await self.run_flow(self.interaction(), "Chadow Baddyxx")
+        char_data = self.cog._choose_specs.await_args.args[1]
+        self.assertEqual((char_data["name"], char_data["class_name"], char_data["level"], char_data["guild_name"],
+                          char_data["source"]), ("Chadow Baddyxx", "Priest", 60, "Encore", "roster"))
+        self.assertEqual(self.cog.lookup_pause(111), 0)  # found, so not counted as a failed name
+
+
 class ApiTests(Setup, DatabaseTestCase, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.levels = {"moderator"}

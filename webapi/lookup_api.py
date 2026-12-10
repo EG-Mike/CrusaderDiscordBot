@@ -1,8 +1,9 @@
 """
 Dashboard API for the character lookup: a character check started by
 moderators, for any character in the region (gear.py), with where the
-character stands on the guild roster. WarcraftLogs parses join here once
-WarcraftLogs covers the game version.
+character stands on the guild roster and its WarcraftLogs parses (the apply
+cog's cached lookup; the metric follows the spec with the most talent
+points).
 
   GET /api/lookup?name=First Surname    the character's summary (moderators)
 
@@ -65,8 +66,19 @@ async def lookup(request):
         "statistics": {"title": config.APPLICATION_STATISTICS_TITLE or None,
                        "groups": card_stats.lines(summary.get("achievement_stats"))},
         "roster": entry,
-        "warcraftlogs": None,  # once WarcraftLogs covers WoW Forever
+        "warcraftlogs": await _parses(bot, summary),
     })
+
+
+async def _parses(bot, summary: dict):
+    """raids.character_parses through the apply cog (cached, never raises);
+    None when parses are off or applications aren't running."""
+    get_cog = getattr(bot, "get_cog", None)
+    cog = get_cog("ApplyCog") if get_cog else None
+    if cog is None:
+        return None
+    role = await cog.likely_role(summary)
+    return await cog.warcraftlogs(summary["character"], role, summary.get("ruleset"))
 
 
 def register(app):

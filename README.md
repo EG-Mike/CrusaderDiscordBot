@@ -17,8 +17,13 @@ moderator-driven announcement system.
    API: class, level, guild, ruleset, talents, statistics, professions and
    every equipped item with item level, enchants, gems and set (as of the
    character's last logout).
-   - **Not found?** (below level 10, never logged out, or a typo) They can
-     re-enter the name, or continue anyway and pick their class by hand.
+   - **Not found?** (below level 10, never logged out, or a typo) They
+     re-enter the name. Only characters Blizzard knows can apply: one with
+     a profile, or a member of your guild's roster whose profile is hidden
+     (the card then says it came from the roster; Refresh fills in the gear
+     once they've logged out). Settings, Applications can allow unknown
+     characters again (they then pick their class by hand). After a few
+     names that aren't found, the person has to wait 15 minutes.
 3. **Right there in the apply channel**, in a message only they can see
    (no DMs): the main spec is pre-selected from where their talent points
    are, with a matching role; they confirm or change both and can pick an
@@ -40,8 +45,17 @@ moderator-driven announcement system.
    dashboard, **Applications → Card statistics**, pick them from the
    statistics the bot has seen on characters ("Scan the guild" reads your
    members). Bosses of one instance share a line; a boss the applicant
-   hasn't killed shows 0. WarcraftLogs parses are added once
-   WarcraftLogs covers WoW Forever (Settings, Applications).
+   hasn't killed shows 0. The card also shows the applicant's
+   **WarcraftLogs parses** in the raids that count (Settings, Raid tiers):
+   best and median per raid, full clears, and the best parse per boss,
+   healing for healers and damage for everyone else. It's one WarcraftLogs
+   request per character, cached for a few hours (Settings, WarcraftLogs),
+   and skipped while the hour's WarcraftLogs points run low.
+   **What the card shows and in which order** is set on the dashboard,
+   **Applications → Card layout**: each section can be moved, hidden or
+   given a line above it, with a few options each (e.g. parses per boss,
+   enchant lines under items), and a live preview of a real application.
+   `/lookup` uses the same layout.
 5. **Approve** / **Deny** / **Reset** work on the card *and* on the
    dashboard, for moderators and members with the approver role (checked by
    the bot, in both places). **Refresh** (same people)
@@ -226,12 +240,11 @@ Every poll carries the footer from `config.POLL_FOOTER`.
    itself started; per-instance clear time - e.g. Black Temple and Mount
    Hyjal tracked separately, each compared to our fastest-ever clear of
    that instance with a ⚡ badge on a new/tied record), a **Links** section
-   (the full WCL log + a [Wipefest](https://www.wipefest.gg) analysis
-   link), roster composition, a boss-by-boss breakdown (pull count, kill
+   (the full WarcraftLogs log, plus an optional analysis site link set
+   under Settings, Raid summaries), roster composition, a boss-by-boss breakdown (pull count, kill
    time + its difference from our fastest-ever kill of that boss, and every
    *real* wipe indented underneath with the boss's HP% at that wipe - "killed"
-   and each "Wipe N" link straight to that specific pull's Wipefest analysis,
-   since a WCL fight ID is also Wipefest's own per-fight URL segment. A
+   and each "Wipe N" link straight to that pull on WarcraftLogs. A
    100%-HP "wipe" is treated as a deliberate reset, not a real attempt, and
    doesn't count), three **Raid MVP's** (highest AVERAGE DPS parse across
    all of that raid's kills - matches WCL's own "avg" rankings column,
@@ -241,7 +254,8 @@ Every poll carries the footer from `config.POLL_FOOTER`.
    as a personal best where applicable), who broke their own personal-best
    parse on a boss tonight, ⚔️ **Top Overall Damage** (bosses + trash, top
    5 with medals 🥇🥈🥉🏅🏅, each person's exact share of the raid's total
-   damage), a guild rank vs. other guilds (if `GUILD_NAME` is set), and a
+   damage), the guild's progress and speed ranks on WarcraftLogs (once it
+   has ranked logs), and a
    💀 **Death's Leaderboard** (top 5, same medals). Every name mentioned
    anywhere in the summary - parses, MVP's, leaderboards, loot winners - is
    prefixed with that character's class icon (same icon source as
@@ -254,16 +268,11 @@ Every poll carries the footer from `config.POLL_FOOTER`.
    compact list - one line per item: a real item icon (see below) + a
    clickable Wowhead-linked name + who won it. Never a wall of text mixed
    in with the rest of the summary.
-4. Roster composition uses a 70%-threshold role classification, not just
-   "whichever role someone appeared under most" - a tank/healer who also
-   DPS'd some fights (common on trash, or when short-handed) still counts
-   as their main role as long as they filled it in at least 70% of the
-   fights they were in that raid; everyone else counts as DPS. This needs
-   its own extra WCL fetch (every wipe fight's roster, not just kills - see
-   `wcl_client.get_report_role_composition`), so it's the one section of a
-   summary that can take a moment longer on a report with a lot of wipes.
-5. Fastest-kill, fastest-clear (tracked per real raid instance, not per
-   tier - see `config.TIER_SUB_INSTANCES`), and personal-best-parse records
+4. Roster composition uses the role WarcraftLogs gives each player over
+   all of the raid's boss fights (one request for the whole report, see
+   `wcl_client.get_report_role_composition`), so a healer who DPS'd a
+   fight or two still counts as a healer.
+5. Fastest-kill, fastest-clear (per raid), and personal-best-parse records
    persist across raids - each new summary compares against whatever's on
    record and only updates it if this run matched or beat it. Clear-time
    tracking is purely data-driven (every boss in that instance killed this
@@ -602,22 +611,28 @@ widely - see "Restricting who can approve applications" above.
 
 ### 4. Get WarcraftLogs API credentials
 
-1. https://www.warcraftlogs.com/api/clients/ -> Create Client.
+1. https://www.warcraftlogs.com/api/clients/ -> Create Client. For WoW
+   Forever (forever.warcraftlogs.com) the client must be opted in to the
+   new rate limits there, or every request is refused (401).
 2. Redirect URI: anything (e.g. `http://localhost`) - unused, since the bot
    only uses the `client_credentials` flow.
 3. Leave **"Public Client"** unchecked - the bot can store the secret
    securely and needs the full client_credentials flow.
 4. Copy the Client ID and Secret for `.env`.
 
-### 5. Find your realm's server slug
+### 5. Find your guild on WarcraftLogs
 
-WarcraftLogs' internal slug isn't always identical to the in-game realm
-name. Search a guildmate's character on fresh.warcraftlogs.com and read it
-from the URL:
+Open your guild's page on the WarcraftLogs site of your game version
+(forever.warcraftlogs.com for WoW Forever) and copy the number from its
+address into Settings, WarcraftLogs, "Guild":
 
 ```
-https://fresh.warcraftlogs.com/character/<region>/<THIS PART>/CharacterName
+https://forever.warcraftlogs.com/guild/id/<THIS NUMBER>
 ```
+
+The bot reads the guild's region and server (for WoW Forever, the ruleset,
+e.g. "PvP") from WarcraftLogs. Without a guild, it uses the advanced
+"Realm" and "Guild name" settings (`SERVER_SLUG`, `GUILD_NAME`) instead.
 
 ### 6. Fill in `.env` (or use the dashboard)
 
@@ -641,24 +656,20 @@ value:
 | `ANNOUNCEMENT_SANDBOX_CHANNEL_ID` | The sandbox channel from step 2 - required for `/announce` |
 | `FRESH_ROLE_ID` | The role granted on approval |
 | `MOD_ROLE_ID` | Who can approve/deny/reset/edit announcements (in addition to anyone with `Manage Roles`) |
-| `SERVER_SLUG` / `SERVER_REGION` | From step 5 |
+| `SERVER_REGION` | Your region (eu, us, ...). `SERVER_SLUG` still works for a guild that isn't on WarcraftLogs, see step 5 |
 | `ATTENDANCE_CHANNEL_ID` | The channel for the three pinned attendance-check messages - required for `/checkattendance` (see `cogs/attendance.py`) |
 | `MODERATOR_CHANNEL_ID` | Optional - your general moderator chat. Every Attendance Overview refresh that has a real acting user/label also mirrors the overview here, on top of the pinned post in `ATTENDANCE_CHANNEL_ID`. Leave blank to skip |
 
 Never commit the real `.env` anywhere - only `.env.example` (no secrets) is
 meant to be shared/versioned.
 
-### 7. Confirm the raid tier's zone/encounter IDs
+### 7. Choose the raids that count
 
-`config/deployment.py`'s `CURRENT_TIER`/`PREVIOUS_TIER` need real
-WarcraftLogs zone and encounter IDs, which aren't always the same as what
-`worldData.zones` reports - the ones actually accepted by
-`character.zoneRankings` can differ. Set `config.DEBUG_COMMANDS_ENABLED =
-True` temporarily and run `/raidsummary-refresh-report` against a real
-report from that tier - its diagnostic breakdown confirms whether the
-zone/encounter IDs currently configured actually match, before trusting
-the tier-performance section. Turn `DEBUG_COMMANDS_ENABLED` back off once
-confirmed.
+Raids are WarcraftLogs zones, read from WarcraftLogs (`raids.py`, once a
+day): pick them on the dashboard, Settings, Raid tiers ("Current raids",
+"Earlier raids"). Bosses, sizes and names come with the zone, so a new raid
+is a settings change, not a code change. For WoW Forever the defaults are
+Hyjal Summit (3002), Barrow Deeps (3003) and Onyxia (3001).
 
 ### 8. Class/role/spec icons (optional, but nicer)
 
@@ -689,18 +700,18 @@ which is why the DM also includes a plain-text fallback instruction.
    `BT/Hyjal`, `SSC/TK`), two for main vs. alt/fun raids (e.g. `Mainraid`,
    `Altraid`), and two for clear status (`Full Clear`, `Progress`). The
    bot only applies tags that already exist here - it never creates or
-   edits forum tags itself. Tier and main/alt tags are matched by exact
-   Discord tag ID, not name - after creating them, enable Developer Mode,
-   right-click each tag, Copy ID, and put the four IDs into
-   `config.TIER_TAG_IDS` / `config.RAID_TYPE_TAG_IDS`. Clear-status tags
+   edits forum tags itself. A raid's tag is the tag named like the raid
+   (e.g. `Hyjal Summit`), or the tag ID set per raid in
+   `config.TIER_TAG_IDS`; main/alt tags are matched by exact Discord tag ID
+   (`config.RAID_TYPE_TAG_IDS`: enable Developer Mode, right-click each tag,
+   Copy ID). Clear-status tags
    are matched by name instead (`config.CLEAR_STATUS_TAG_NAMES`), so those
    two just need to be named exactly `Full Clear`/`Progress`.
 3. Set `RAID_SUMMARY_FORUM_CHANNEL_ID` in `.env` to that channel's ID.
-4. Optionally set `GUILD_NAME` in `.env` (exact WarcraftLogs guild name) to
-   enable the "guild rank" section.
+4. The "guild rank" section needs your guild on WarcraftLogs (step 5).
 5. Optionally set a banner per tier in `config.RAID_TIER_BANNERS` - either a
    plain image URL, or (the default) a local file path under `images/`
-   (e.g. `images/banner-bt.jpg`). Local files just need to exist on disk
+   (e.g. `images/banner-hyjal.jpg`), keyed by the raid's name. Local files just need to exist on disk
    next to the bot; nothing to upload anywhere manually. A tier with a
    missing/unconfigured banner just posts without one.
 6. Optionally set `RAID_LOGS_CHANNEL_ID` in `.env` to the channel your

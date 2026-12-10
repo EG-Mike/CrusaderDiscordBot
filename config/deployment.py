@@ -1,25 +1,13 @@
 """
 Config constants: everything that's actually tuned per-deployment - feature
 toggles, Discord role/channel/tag IDs, icon sourcing, attendance/raid-log
-tuning knobs, tracked abilities, and the current/previous raid tier
-definitions. See game_data.py for static WoW reference data that's the same
-for every deployment and never needs touching here.
+tuning knobs and tracked abilities. Defaults only: values saved on the
+dashboard win (config/overrides.py). See game_data.py for static WoW
+reference data.
 
-TIER TRANSITION: when Sunwell Plateau releases, update CURRENT_TIER below to
-FUTURE_TIERS["Sunwell Plateau"], and set PREVIOUS_TIER to today's
-CURRENT_TIER value (BT/Hyjal). That's the one-line switch.
-
-All zone/encounter IDs below were meant to be pulled directly from WCL's
-`worldData.zones` query against the fresh.warcraftlogs.com host, not
-guessed - but CURRENT_TIER's (BT/Hyjal) values from that were simply wrong
-(every boss ID off by exactly 50000, zone_id off entirely - confirmed and
-corrected via /raidsummary-refresh-report's diagnostic breakdown against a
-real report, see CURRENT_TIER's own comment for how this was found: it's
-why boss kills never showed up in a raid summary for the whole time this
-tier's numbers were wrong). Treat any not-yet-live tier's IDs as this
-file's INTENT, not a guarantee - FUTURE_TIERS' Sunwell Plateau entry
-has the same suspicious shape and is flagged unverified for exactly this
-reason.
+Raids are not defined here: they're WarcraftLogs zones, read from
+WarcraftLogs itself (raids.py), and RAID_ZONE_IDS picks which count. A new
+raid tier is a settings change on the dashboard (Settings, Raid tiers).
 """
 
 import os as _os
@@ -89,16 +77,51 @@ RAID_LOGS_CHANNEL_ID = _env_int("RAID_LOGS_CHANNEL_ID")
 # to. Optional: leave unset to turn the raid log tagging automation off.
 RAID_LOGS_REPOST_CHANNEL_ID = _env_int("RAID_LOGS_REPOST_CHANNEL_ID")
 
-# Your realm as WarcraftLogs writes it in character URLs, e.g. "spineshatter"
-# for fresh.warcraftlogs.com/character/eu/spineshatter/Name.
+# --- WarcraftLogs ---
+# The WarcraftLogs site of the game version the guild plays: every version
+# has its own site, IDs and characters (fresh.warcraftlogs.com was TBC
+# Anniversary). Read at every request, so a change applies immediately. Must
+# be a warcraftlogs.com host: the API token is sent to it.
+WARCRAFTLOGS_SITE = "forever.warcraftlogs.com"
+
+# The guild's WarcraftLogs id: the number in its page's address,
+# https://forever.warcraftlogs.com/guild/id/838084. Its name, server (WoW
+# Forever: the ruleset, e.g. "pvp") and region are read from WarcraftLogs
+# (raids.guild). 0: use SERVER_SLUG and GUILD_NAME below instead.
+WARCRAFTLOGS_GUILD_ID = 838084
+
+# A character's parses are read from WarcraftLogs at most this often; in
+# between, applications, Refresh and /lookup reuse the stored answer (no
+# WarcraftLogs points spent). 0: always ask (Refresh still waits 10 minutes).
+WARCRAFTLOGS_CACHE_HOURS = 6
+
+# Character lookups stop asking WarcraftLogs (and answer from the cache)
+# when fewer points than this are left in the hour, so raid summaries,
+# which need more, still get through. The bots sharing one API key share
+# its hourly points.
+WARCRAFTLOGS_RESERVE_POINTS = 150
+
+# Only without WARCRAFTLOGS_GUILD_ID: the server as WarcraftLogs writes it in
+# character URLs (e.g. "spineshatter" for
+# fresh.warcraftlogs.com/character/eu/spineshatter/Name) and the guild's
+# exact name there.
 SERVER_SLUG = _os.environ.get("SERVER_SLUG", "")
 
 # Region code: us, eu, kr, tw or cn.
 SERVER_REGION = _os.environ.get("SERVER_REGION", "us")
 
-# Your guild's exact name on WarcraftLogs. Optional: enables the guild-rank
-# section of raid summaries.
 GUILD_NAME = _os.environ.get("GUILD_NAME", "")
+
+# The raids that count now, as WarcraftLogs zone IDs (the dashboard picks
+# them from WarcraftLogs' own list): parses on applications, raid summary
+# raids, attendance. First = the main one. On WoW Forever: 3002 Hyjal Summit
+# (20 players), 3003 Barrow Deeps, 3001 Onyxia (3005/3006 are the same raids
+# for Chinese logs).
+RAID_ZONE_IDS = [3002, 3003, 3001]
+
+# Earlier raids still shown on applications and accepted for raid
+# summaries, e.g. the last tier after a new one opens.
+RAID_PREVIOUS_ZONE_IDS = []
 
 
 # --- Logging ---
@@ -651,10 +674,21 @@ GEARCHECK_ENCHANT_SLOTS = ["HEAD", "SHOULDER", "BACK", "CHEST", "WRIST", "HANDS"
 # {slug} (e.g. eggmike-thewhite) filled in. Empty: no link.
 GEARCHECK_PROFILE_URL = ""
 
-# Include WarcraftLogs parses (per boss, current and previous tier) on
-# applications. Off until WarcraftLogs covers the game version the guild
-# plays; the tier settings (Raid tiers) say which raids count.
-APPLICATION_WARCRAFTLOGS_ENABLED = False
+# Include WarcraftLogs parses (per raid in RAID_ZONE_IDS and
+# RAID_PREVIOUS_ZONE_IDS, per boss) on applications and /lookup. One
+# WarcraftLogs request per character, cached (WARCRAFTLOGS_CACHE_HOURS).
+APPLICATION_WARCRAFTLOGS_ENABLED = True
+
+# Only characters Blizzard knows can apply: a public profile, or a place on
+# the guild's Blizzard roster (a guild member whose profile is hidden).
+# False: an applicant whose character isn't found can still continue and
+# pick a class by hand (the older behaviour).
+APPLICATION_REQUIRE_KNOWN_CHARACTER = True
+
+# Names that couldn't be found, per person, before they have to wait
+# (FAILED_LOOKUP_WINDOW in cogs/apply.py, 15 minutes). Against typing random
+# names over and over. 0: no limit.
+APPLICATION_FAILED_LOOKUP_LIMIT = 5
 
 # Heading of the statistics section on the application card (which
 # statistics: the dashboard's Applications, Card statistics). Empty: no
@@ -713,6 +747,12 @@ ROSTER_FRESH_ACTIVITY_WINDOW = 5  # the Raider Roster message only lists
 # summary's "elite parses" section.
 PARSE_HIGHLIGHT_THRESHOLD = 99
 
+# An extra "Analysis" link under the summary's log link, with {report} filled
+# in with the WarcraftLogs report code (e.g. an analysis site's report page,
+# for a site that covers the game version). Empty: none. Wipefest's TBC
+# Fresh link was https://www.wipefest.gg/report/{report}?gameVersion=warcraft-fresh.
+RAID_SUMMARY_ANALYSIS_URL = ""
+
 # --- Raid summary: buff/debuff uptime + fun-stat ability tracking ---
 # Matched against WCL's own Buffs/Debuffs/Casts tables by ability display
 # NAME, not spell ID - Sunder Armor/Judgement of Wisdom/potions etc. each
@@ -768,39 +808,39 @@ TRACKED_BOSS_ONLY_ABILITIES = {"Judgement of Wisdom", "Judgement of Light", "Jud
 # by this exact spell ID - filtering regroups the result to one row per
 # player wearing it, whose totalUses is how many times they drank it, since
 # the buff doesn't stack).
+# WoW Forever's raid potions, as seen in a Hyjal Summit log on 2026-12-10.
+# Each one costs a WarcraftLogs request per report, so keep the list short.
 TRACKED_POTION_BUFF_SPELL_IDS = {
-    "Destruction Potion": 28508,
-    "Haste Potion": 28507,
+    "Major Spellblasting Potion": 1251932,
+    "Major Frenzy Potion": 1251940,
 }
 
 # Item IDs for the two potions above - used only to show their real Wowhead
 # icons on the "Top potion users" leaderboard (via wowhead.get_item(), the
 # same lookup loot icons already use) - unrelated to the spell IDs above
-# (those are the granted BUFF; these are the consumed ITEM). Confirmed
-# against Wowhead's TBC Classic item pages.
+# (those are the granted BUFF; these are the consumed ITEM). From Blizzard's
+# WoW Forever item search.
 TRACKED_POTION_ITEM_IDS = {
-    "Destruction Potion": 22839,
-    "Haste Potion": 22838,
+    "Major Spellblasting Potion": 250937,
+    "Major Frenzy Potion": 250943,
 }
 
 # Spell IDs for TRACKED_DEBUFFS/TRACKED_BUFFS above - used ONLY to fetch each
 # ability's icon via Wowhead (wowhead.get_spell()), NOT for WCL matching
 # (that's by name - see the comment above TRACKED_DEBUFFS for why: WCL spell
 # IDs differ per rank, but the icon is the same across ranks for all of
-# these, so any correct rank's ID works fine here). Confirmed against
-# Wowhead's TBC Classic spell pages.
+# these, so any correct rank's ID works fine here). WoW Forever IDs from a
+# Hyjal Summit log's debuff table (2026-12-10); Expose Armor wasn't in it and
+# keeps Classic's rank-5 ID.
 TRACKED_ABILITY_ICON_SPELL_IDS = {
-    "Sunder Armor": 24317,
-    "Expose Armor": 8647,
-    "Faerie Fire": 25602,
-    "Curse of the Elements": 44332,
-    "Curse of Recklessness": 16231,
-    "Judgement of Wisdom": 27164,
-    "Judgement of Light": 27163,
-    # No entry for "Judgement of the Crusader" - moderator didn't give an
-    # ID for this one specifically (only Wisdom/Light) - it shows with no
-    # icon (graceful degradation, same as any other unconfigured ability)
-    # until one's added here.
+    "Sunder Armor": 11597,
+    "Expose Armor": 11198,
+    "Faerie Fire": 9907,
+    "Curse of the Elements": 1311680,
+    "Curse of Recklessness": 11717,
+    "Judgement of Wisdom": 20355,
+    "Judgement of Light": 20346,
+    "Judgement of the Crusader": 20303,
 }
 
 # Decorative icons (not tied to WCL matching at all) for the two count-based
@@ -857,38 +897,24 @@ TOP_DISPELLERS_ICON_EMOJI = "<:SPELL_HOLY_DISPELMAGIC:1543989034949419068>"
 # it's cheap insurance against the same contamination recurring in a
 # future tier.
 #
-# Encounter IDs confirmed against fresh.warcraftlogs.com's own zone-
-# rankings pages (the exact "Fresh" Classic host this bot's API calls use)
-# for Gruul's Lair/Magtheridon's Lair (zone 1048) - the four "council"
-# adds fought alongside High King Maulgar (Krosh Firehand, Olm the
-# Summoner, Kiggler the Crazed, Blindeye the Seer) share his encounter ID,
-# confirmed live against a real report - not a separate fight.
-EXCLUDED_ENCOUNTER_IDS = {
-    50649,  # High King Maulgar (incl. the four council adds)
-    50650,  # Gruul the Dragonkiller
-    50651,  # Magtheridon
-}
+# WarcraftLogs encounter IDs of the current game version's site (e.g. a
+# farmed old raid in the same log). Empty: nothing left out.
+EXCLUDED_ENCOUNTER_IDS = set()
 
 # Trash-pull fight NAMES to exclude alongside the encounters above (trash
 # fights carry no encounter_id at all, so they can only be matched by
-# their own display name) - confirmed against a real report.
-EXCLUDED_TRASH_FIGHT_NAMES = {
-    "Lair Brute",       # Gruul's Lair trash
-    "Hellfire Warder",  # Magtheridon's Lair trash
-}
+# their own display name).
+EXCLUDED_TRASH_FIGHT_NAMES = set()
 
 # Banner image shown below the title of each raid summary, keyed by the
-# same tier "name" string used in CURRENT_TIER/PREVIOUS_TIER above. Value is
-# a path (relative to the bot's working directory) to a local image file -
+# raid's name as WarcraftLogs writes it (e.g. "Hyjal Summit"). Value is a
+# path (relative to the bot's working directory) to a local image file -
 # it's attached to the summary's first message and referenced via Discord's
 # attachment:// scheme, since Components V2 has no plain "image URL" field.
 # A plain http(s):// URL also works here if you'd rather host it externally.
-# A tier with a missing/unreadable file just posts without a banner (never
+# A raid with a missing/unreadable file just posts without a banner (never
 # blocks the summary) - a warning is logged so it's easy to spot.
-RAID_TIER_BANNERS = {
-    "BT/Hyjal": "images/banner-bt.jpg",
-    "SSC/TK": "images/banner-ssctk.jpg",
-}
+RAID_TIER_BANNERS = {}
 
 # Forum tags the raid-summary forum channel already has, auto-applied to
 # every new thread. Two matching schemes are used side by side:
@@ -896,10 +922,10 @@ RAID_TIER_BANNERS = {
 #     against whatever tags exist in the channel - no fixed ID was given
 #     for these, so create tags named exactly "Full Clear"/"Progress" in
 #     the forum channel's settings.
-#   - Tier and raid-type tags (TIER_TAG_IDS / RAID_TYPE_TAG_IDS further
-#     down) are matched by exact Discord tag ID instead - faster/more
-#     robust than name-matching, but means those ID constants need
-#     updating if the tags are ever deleted and recreated in Discord.
+#   - Raid tags: TIER_TAG_IDS (raid name -> tag ID) when set, else a tag
+#     named exactly like the raid (e.g. "Hyjal Summit").
+#   - Raid-type tags (RAID_TYPE_TAG_IDS) are matched by exact Discord tag
+#     ID, so they need updating if the tags are deleted and recreated.
 # Either way, the bot never creates/edits forum tags itself (that's server
 # structure, left to a moderator) - a tag that doesn't exist/match is
 # silently skipped rather than blocking the post.
@@ -908,11 +934,9 @@ CLEAR_STATUS_TAG_NAMES = {
     "progress": "Progress",
 }
 
-# Tier -> forum tag ID (see the note above CLEAR_STATUS_TAG_NAMES).
-TIER_TAG_IDS = {
-    "BT/Hyjal": 1542313259779231815,
-    "SSC/TK": 1542313289575432212,
-}
+# Raid name -> forum tag ID (see the note above CLEAR_STATUS_TAG_NAMES).
+# Empty: tags named like the raid.
+TIER_TAG_IDS = {}
 
 # Main-raid vs. alt/fun-raid -> forum tag ID - which one applies is a
 # moderator's call per raid (there's no way to infer it from WCL data), so
@@ -922,222 +946,6 @@ RAID_TYPE_TAG_IDS = {
     "alt": 1542313324262334474,
 }
 
-# Some tiers bundle two real WoW raid instances under one WCL zone/one
-# CURRENT_TIER/PREVIOUS_TIER entry (e.g. "BT/Hyjal" is actually Black Temple
-# + Mount Hyjal, two separate raid entries in-game). For the raid summary's
-# per-instance clear-time tracking (so e.g. Black Temple and Mount Hyjal
-# clear times are tracked/compared separately, matching how WarcraftLogs
-# itself breaks them out), map tier name -> {instance display name: [boss
-# display names]} using the EXACT same boss name strings as that tier's
-# `bosses` dict above. A tier with no entry here just gets treated as one
-# single instance (using the tier's own name) - standard TBC raid
-# structure, not guessed.
-TIER_SUB_INSTANCES = {
-    "BT/Hyjal": {
-        "Black Temple": [
-            "High Warlord Naj'entus", "Supremus", "Shade of Akama", "Teron Gorefiend",
-            "Gurtogg Bloodboil", "Reliquary of Souls", "Mother Shahraz",
-            "The Illidari Council", "Illidan Stormrage",
-        ],
-        "Mount Hyjal": ["Rage Winterchill", "Anetheron", "Kaz'rogal", "Azgalor", "Archimonde"],
-    },
-    "SSC/TK": {
-        "Serpentshrine Cavern": [
-            "Hydross the Unstable", "The Lurker Below", "Leotheras the Blind",
-            "Fathom-Lord Karathress", "Morogrim Tidewalker", "Lady Vashj",
-        ],
-        "The Eye": ["Al'ar", "Void Reaver", "High Astromancer Solarian", "Kael'thas Sunstrider"],
-    },
-}
-
-
-# --- Raid tier config ---
-# `bosses` maps a display name -> WCL encounter ID.
-
-# Corrected against real WCL data via /raidsummary-refresh-report's
-# diagnostic breakdown - the original values below were simply wrong:
-# every boss's real encounter ID is exactly 50000 higher (e.g. High
-# Warlord Naj'entus is 50601, not 601), and zone_id is 1060, not 1011.
-# This is why boss kills never showed up in a raid summary for this
-# tier - _group_fights_by_
-# encounter/_build_boss_lines/_tier_stats all matched against these IDs
-# and never found a single one in a real report's fights, and
-# _build_guild_rank_block's guild-zone-rankings lookup (cogs/raid_summary.py)
-# and cogs/apply.py's per-zone character gear/spec lookups were silently
-# querying the wrong zone entirely. PREVIOUS_TIER (SSC/TK) below uses a
-# visibly different ID shape (100xxx) and hasn't shown this symptom, so
-# it's left as-is - not re-verified, but no evidence it's wrong either.
-CURRENT_TIER = {
-    "name": "BT/Hyjal",
-    "zone_id": 1060,
-    "bosses": {
-        "High Warlord Naj'entus": 50601,
-        "Supremus": 50602,
-        "Shade of Akama": 50603,
-        "Teron Gorefiend": 50604,
-        "Gurtogg Bloodboil": 50605,
-        "Reliquary of Souls": 50606,
-        "Mother Shahraz": 50607,
-        "The Illidari Council": 50608,
-        "Illidan Stormrage": 50609,
-        "Rage Winterchill": 50618,
-        "Anetheron": 50619,
-        "Kaz'rogal": 50620,
-        "Azgalor": 50621,
-        "Archimonde": 50622,
-    },
-}
-
-PREVIOUS_TIER = {
-    "name": "SSC/TK",
-    "zone_id": 1056,
-    "bosses": {
-        "Hydross the Unstable": 100623,
-        "The Lurker Below": 100624,
-        "Leotheras the Blind": 100625,
-        "Fathom-Lord Karathress": 100626,
-        "Morogrim Tidewalker": 100627,
-        "Lady Vashj": 100628,
-        "Al'ar": 100730,
-        "Void Reaver": 100731,
-        "High Astromancer Solarian": 100732,
-        "Kael'thas Sunstrider": 100733,
-    },
-}
-
-# If the applicant has fewer than this many full clears of the current tier
-# (all current-tier bosses killed at least this many times each - see
-# _count_full_clears in cogs/apply.py), also show their previous-tier
-# performance for context.
-NEW_TIER_LOG_THRESHOLD = 3
-
-# --- Future tiers, pre-filled from an earlier WCL zone/encounter lookup so
-# the eventual switch is copy/paste rather than a re-run. To advance a tier:
-#   PREVIOUS_TIER = CURRENT_TIER
-#   CURRENT_TIER = FUTURE_TIERS["BT/Hyjal"]
-# (then do the same again for each subsequent tier as your guild progresses)
-#
-# WARNING: Sunwell Plateau's zone_id/boss IDs below have the EXACT same
-# shape the real CURRENT_TIER (BT/Hyjal) values had before they turned out
-# to be wrong by exactly 50000 (see CURRENT_TIER's comment) - small
-# 3-digit boss IDs, a 4-digit zone_id, from that same earlier lookup.
-# Treat these as unverified, not just "not yet re-run" - re-check them
-# (e.g. /raidsummary-refresh-report's diagnostic breakdown against a real
-# Sunwell report, once your guild is there) BEFORE promoting this to
-# CURRENT_TIER, rather than assuming they're fine because BT/Hyjal's
-# fix pattern was obvious in hindsight - don't blindly add 50000 here
-# without a real report to check against.
-FUTURE_TIERS = {
-    "Sunwell Plateau": {
-        "name": "Sunwell Plateau",
-        "zone_id": 1013,
-        "bosses": {
-            "Kalecgos": 724,
-            "Brutallus": 725,
-            "Felmyst": 726,
-            "Eredar Twins": 727,
-            "M'uru": 728,
-            "Kil'jaeden": 729,
-        },
-    },
-    # --- Wrath of the Lich King (next expansion) ---
-    "Naxxramas/Sartharion/Malygos": {
-        "name": "Naxx/Sarth/Maly",
-        "zone_id": 1015,
-        "bosses": {
-            "Anub'Rekhan": 101107,
-            "Grand Widow Faerlina": 101110,
-            "Gluth": 101108,
-            "Gothik the Harvester": 101109,
-            "Instructor Razuvious": 101113,
-            "Patchwerk": 101118,
-            "Grobbulus": 101111,
-            "Thaddius": 101120,
-            "Noth the Plaguebringer": 101117,
-            "Heigan the Unclean": 101112,
-            "Loatheb": 101115,
-            "Maexxna": 101116,
-            "The Four Horsemen": 101121,
-            "Sapphiron": 101119,
-            "Kel'Thuzad": 101114,
-            "Sartharion": 742,
-            "Malygos": 734,
-        },
-    },
-    "Vault of Archavon": {
-        "name": "Vault of Archavon",
-        "zone_id": 1016,
-        "bosses": {
-            "Archavon the Stone Watcher": 772,
-            "Emalon the Storm Watcher": 774,
-            "Koralon the Flame Watcher": 776,
-            "Toravon the Ice Watcher": 885,
-        },
-    },
-    "Ulduar": {
-        "name": "Ulduar",
-        "zone_id": 1017,
-        "bosses": {
-            "Flame Leviathan": 744,
-            "Ignis the Furnace Master": 745,
-            "Razorscale": 746,
-            "XT-002 Deconstructor": 747,
-            "The Iron Council": 748,
-            "Kologarn": 749,
-            "Auriaya": 750,
-            "Hodir": 751,
-            "Thorim": 752,
-            "Freya": 753,
-            "Mimiron": 754,
-            "General Vezax": 755,
-            "Yogg-Saron": 756,
-            "Algalon the Observer": 757,
-        },
-    },
-    "Trial of the Crusader": {
-        "name": "Trial of the Crusader",
-        "zone_id": 1018,
-        "bosses": {
-            "Northrend Beasts": 629,
-            "Lord Jaraxxus": 633,
-            "Faction Champions": 637,
-            "Val'kyr Twins": 641,
-            "Anub'arak": 645,
-        },
-    },
-    "Onyxia": {
-        "name": "Onyxia",
-        "zone_id": 1019,
-        "bosses": {
-            "Onyxia": 101084,
-        },
-    },
-    "Icecrown Citadel": {
-        "name": "Icecrown Citadel",
-        "zone_id": 1020,
-        "bosses": {
-            "Lord Marrowgar": 845,
-            "Lady Deathwhisper": 846,
-            "Icecrown Gunship Battle": 847,
-            "Deathbringer Saurfang": 848,
-            "Festergut": 849,
-            "Rotface": 850,
-            "Professor Putricide": 851,
-            "Blood Council": 852,
-            "Queen Lana'thel": 853,
-            "Valithria Dreamwalker": 854,
-            "Sindragosa": 855,
-            "The Lich King": 856,
-        },
-    },
-    "Ruby Sanctum": {
-        "name": "Ruby Sanctum",
-        "zone_id": 1021,
-        "bosses": {
-            "Halion": 887,
-        },
-    },
-}
 
 
 # --- Polls (cogs/polls.py) ---

@@ -42,7 +42,7 @@ OK, FAIL, SKIP = "OK  ", "FAIL", "SKIP"
 HOSTS = [
     ("gateway.discord.gg", "Discord gateway: the bot can't come online without it", True),
     ("cdn.discordapp.com", "Discord images: avatars and emoji in the dashboard", False),
-    ("fresh.warcraftlogs.com", "WarcraftLogs data API (reports, rankings)", True),
+    ("forever.warcraftlogs.com", "WarcraftLogs data API for WoW Forever (reports, rankings)", True),
     ("{region}.api.blizzard.com", "Blizzard data API (characters, items)", False),
     ("render.worldofwarcraft.com", "Blizzard images (item and spell icons)", False),
     ("www.wowhead.com", "Wowhead item/spell lookups (fallback)", False),

@@ -64,7 +64,6 @@ Design, per discussion:
     LayoutView per Discord message, as many messages as the content needs.
 """
 
-import os
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -75,6 +74,8 @@ from discord.ext import commands
 
 import config
 import icons
+import raids
+from cogs.raid_summary import potion_title, raid_autocomplete
 from storage import ApplicationStore
 from permissions import member_is_moderator
 
@@ -278,7 +279,7 @@ class TierRetrospectiveCog(commands.Cog):
 
         # --- guild-wide -------------------------------------------------
 
-        sub_instances = config.TIER_SUB_INSTANCES.get(tier_name) or {tier_name: list(tier_data["bosses"].keys())}
+        sub_instances = {tier_name: list(tier_data["bosses"].keys())}  # a WarcraftLogs zone is one raid
         fastest_clears = {}
         fastest_raidnight = None
         slowest_raidnight = None
@@ -557,7 +558,7 @@ class TierRetrospectiveCog(commands.Cog):
 
         classes_map = agg["classes"]
         potions_block = self._build_top_block(
-            "Top 3 Potions Used (Destruction + Haste)", "🧪", agg["potion_totals"], classes_map, guild,
+            potion_title("Top 3 Potions Used"), "🧪", agg["potion_totals"], classes_map, guild,
             lambda v: f"{int(v)} used", top_n=3,
         )
         if potions_block:
@@ -768,13 +769,8 @@ class TierRetrospectiveCog(commands.Cog):
         name="tier-recap",
         description="Draft an end-of-tier stats recap in the sandbox channel (moderator only)",
     )
-    @app_commands.describe(tier="Which tier to summarize")
-    @app_commands.choices(
-        tier=[
-            app_commands.Choice(name=config.CURRENT_TIER["name"], value=config.CURRENT_TIER["name"]),
-            app_commands.Choice(name=config.PREVIOUS_TIER["name"], value=config.PREVIOUS_TIER["name"]),
-        ],
-    )
+    @app_commands.describe(tier="Which raid to summarize")
+    @app_commands.autocomplete(tier=raid_autocomplete)
     async def tier_retrospective(self, interaction: discord.Interaction, tier: str):
         if not await member_is_moderator(interaction.guild, interaction.user.id):
             await interaction.response.send_message("Only moderators can draft a tier retrospective.", ephemeral=True)
@@ -798,7 +794,11 @@ class TierRetrospectiveCog(commands.Cog):
 
         await interaction.response.defer(ephemeral=True, thinking=True)
 
-        tier_data = config.CURRENT_TIER if tier == config.CURRENT_TIER["name"] else config.PREVIOUS_TIER
+        tier_data = raids.find(tier)
+        if tier_data is None:
+            await interaction.followup.send(f"**{tier}** isn't one of the raids that count (dashboard: Settings, "
+                                            "Raid tiers).", ephemeral=True)
+            return
         agg = await self._aggregate(tier_data, raid_cog)
         if agg is None:
             await interaction.followup.send(
@@ -916,9 +916,11 @@ class TierRetrospectiveCog(commands.Cog):
             await interaction.followup.send("RaidSummaryCog isn't loaded.", ephemeral=True)
             return
 
-        tier_data = (
-            config.CURRENT_TIER if record["tier_name"] == config.CURRENT_TIER["name"] else config.PREVIOUS_TIER
-        )
+        tier_data = raids.find(record["tier_name"])
+        if tier_data is None:
+            await interaction.followup.send(f"**{record['tier_name']}** isn't one of the raids that count any more "
+                                            "(dashboard: Settings, Raid tiers).", ephemeral=True)
+            return
         agg = await self._aggregate(tier_data, raid_cog)
         if agg is None:
             await interaction.followup.send("No main-raid reports are on record for this tier anymore.", ephemeral=True)

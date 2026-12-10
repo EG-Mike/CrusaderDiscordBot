@@ -66,9 +66,10 @@ log = logging.getLogger("wow-apply-bot.wowhead")
 # the two databases. Gargul's export (running inside the actual TBC
 # Classic client) always gives the Classic-database ID, so looking that up
 # against retail either 404s or silently returns an unrelated item that
-# happens to share the ID. This bot only ever needs TBC Classic data - see
-# config/deployment.py's CURRENT_TIER/PREVIOUS_TIER (BT/Hyjal, SSC/TK) -
-# so /tbc/ is hardcoded here rather than made configurable per game version.
+# happens to share the ID. This module dates from TBC Classic and is only a
+# fallback now (Blizzard's API comes first, see blizzard_client.py and
+# emoji_library.py), so /tbc/ stays hardcoded here; links shown to people
+# use the ITEM_LINK_URL / SPELL_LINK_URL settings instead.
 ITEM_XML_URL = "https://www.wowhead.com/tbc/item={item_id}&xml"
 SPELL_XML_URL = "https://www.wowhead.com/tbc/spell={spell_id}&xml"
 

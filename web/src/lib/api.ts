@@ -654,6 +654,44 @@ export interface StatGroup {
   stats: StatValue[];
 }
 
+// --- WarcraftLogs parses (raids.character_parses) ------------------------------------
+
+export interface ParseBoss {
+  id: number;
+  name: string;
+  kills: number;
+  best: number | null;
+  median: number | null;
+  spec: string | null;
+  fastest_ms: number | null;
+}
+
+export interface ParseZone {
+  zone_id: number;
+  name: string;
+  metric: string;
+  size: number | null;
+  best_average: number | null;
+  median_average: number | null;
+  kills: number;
+  full_clears: number;
+  spec: string | null;
+  bosses: ParseBoss[];
+}
+
+/** A character's parses, or {error} when WarcraftLogs couldn't be read. */
+export interface Parses {
+  found?: boolean;
+  name?: string;
+  metric?: "dps" | "hps";
+  url?: string;
+  hidden?: boolean;
+  /** Unix seconds. */
+  fetched_at?: number;
+  zones?: ParseZone[];
+  error?: string;
+}
+
 export interface LookupResult {
   character: CharacterSummary;
   off_ruleset: boolean;
@@ -661,7 +699,8 @@ export interface LookupResult {
   roster: { on_roster: boolean; in_guild: boolean; is_main: boolean; member: RosterMember | null } | null;
   stat_groups: StatGroup[];
   statistics: CardStatistics;
-  warcraftlogs: null;
+  /** null when parses are off. */
+  warcraftlogs: Parses | null;
 }
 
 // --- applications (webapi/applications_api.py) ------------------------------------
@@ -731,7 +770,8 @@ export interface ApplicationDetail extends ApplicationRow {
   decision_text: string | null;
   legacy_text: string | null;
   statistics: CardStatistics;
-  warcraftlogs: { enabled: boolean; text: string | null };
+  /** parses: null when WarcraftLogs was off; text: older applications' card text. */
+  warcraftlogs: { enabled: boolean; parses: Parses | null; text: string | null };
 }
 
 // --- crafting (webapi/crafting_api.py) ----------------------------------------------

@@ -28,7 +28,7 @@ import config
 import gear
 import roster
 from applications import ApplicationError, Reviewer
-from webapi import access, auth
+from webapi import access, auth, card_layout_api
 from webapi.common import BOT_KEY, HUB_KEY, BadRequest, audit, error, forbidden_unless, json_response, read_json
 
 LEVEL = access.REVIEWER  # the page; archiving and card statistics need moderator (access.ROUTES)
@@ -226,5 +226,6 @@ def register(app):
     app.router.add_get("/api/applications/statistics", get_statistics)
     app.router.add_put("/api/applications/statistics", put_statistics)
     app.router.add_post("/api/applications/statistics/scan", scan_statistics)
+    card_layout_api.register(app)  # before the {id} routes below
     app.router.add_get("/api/applications/{id}", get_application)
     app.router.add_post("/api/applications/{id}/{action}", application_action)

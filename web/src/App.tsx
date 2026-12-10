@@ -28,6 +28,7 @@ import AuctionPricesPage from "./pages/AuctionPrices";
 import RankSyncPage from "./pages/RankSync";
 import NameTagsPage from "./pages/NameTags";
 import CardStatisticsPage from "./pages/CardStatistics";
+import CardLayoutPage from "./pages/CardLayout";
 import { ApplicationPage, ApplicationsPage } from "./pages/Applications";
 import { ToastProvider } from "./components/Toast";
 import { RequireLevel } from "./components/RequireLevel";
@@ -103,6 +104,7 @@ export default function App() {
           <Route path="/name-tags" element={<RequireLevel level="moderator"><NameTagsPage /></RequireLevel>} />
           <Route path="/applications" element={<RequireLevel level="reviewer"><ApplicationsPage /></RequireLevel>} />
           <Route path="/applications/statistics" element={<RequireLevel level="moderator"><CardStatisticsPage /></RequireLevel>} />
+          <Route path="/applications/card-layout" element={<RequireLevel level="moderator"><CardLayoutPage /></RequireLevel>} />
           <Route path="/applications/:id" element={<RequireLevel level="reviewer"><ApplicationPage /></RequireLevel>} />
           {soon.map((item) => (
             <Route key={item.to} path={item.to} element={<RequireLevel level={item.level}><ComingSoon item={item} /></RequireLevel>} />

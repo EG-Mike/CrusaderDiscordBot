@@ -146,6 +146,9 @@ ROUTES: Dict[Tuple[str, str], str] = {
     ("GET", "/api/applications/statistics"): MODERATOR,
     ("PUT", "/api/applications/statistics"): MODERATOR,
     ("POST", "/api/applications/statistics/scan"): MODERATOR,
+    ("GET", "/api/applications/card-layout"): MODERATOR,
+    ("PUT", "/api/applications/card-layout"): MODERATOR,
+    ("POST", "/api/applications/card-layout/preview"): MODERATOR,
 }
 
 

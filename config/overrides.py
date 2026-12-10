@@ -150,7 +150,7 @@ def coerce_like(template, value, path="value"):
         for k, v in value.items():
             key = coerce_like(key_template, k, f"{path} key {k!r}") if key_template is not None else k
             # Same key in the default -> use that entry as the template
-            # (nested dicts like CURRENT_TIER mix value types per key);
+            # (nested dicts mix value types per key);
             # otherwise any existing value's shape.
             if key in template:
                 value_template = template[key]

@@ -135,20 +135,46 @@ version or raid tier is a configuration change.
   note and screenshots (file upload). Screenshots are re-attached to the
   review card (`screenshot_files`), since form uploads expire; a card's own
   files appear only in its gallery (`card_media_urls`), not in
-  `message.attachments`. Item names link
+  `message.attachments`. Only characters Blizzard knows can apply
+  (`APPLICATION_REQUIRE_KNOWN_CHARACTER`): a public profile, or the guild
+  roster's entry when the profile is hidden (`_roster_character`); failed
+  names per person are limited (`APPLICATION_FAILED_LOOKUP_LIMIT`). Item names link
   to `ITEM_LINK_URL` (Wowhead's Forever pages by default). Approval links
   the character on the roster, or leaves a pending link
   (`roster.remember_link`) when Blizzard doesn't know it yet.
 - `application_card.py`: the review card in Discord (Components V2), built
   from the stored record by plain functions: portrait header with a status
-  line, facts, one "Worth a look" list, role stats and professions, gear
-  (item level first, linked names), note, decision summary, and only the
-  buttons that fit the status plus "Open on dashboard" (`web_links.py`).
+  line, then the sections of the layout (`card_layout.py`): facts, one
+  "Worth a look" list, role stats, professions, boss kills (Blizzard),
+  WarcraftLogs parses, gear (item level first, linked names), note,
+  screenshots, decision summary; and only the buttons that fit the status
+  plus "Open on dashboard" (`web_links.py`).
   The accent colour shows the status. The persistent view is registered
   with `all_buttons=True` so every button is answered after a restart.
   `/lookup` uses the same parts (`lookup_view`: no applicant, note,
   decision or action buttons; a roster line and "Open in Character
   lookup" instead), so the two always look alike.
+- `card_layout.py`: the card's layout: sections in order, each shown or
+  hidden, with a line above or not, and options (e.g. parses per boss).
+  One JSON value in `meta` (`application_card_layout`), normalised on
+  read so an unknown section is dropped and a new one appears with its
+  defaults. Edited on the dashboard's Card layout page
+  (`webapi/card_layout_api.py`, moderators), with a preview drawn by
+  `application_card.section_texts` itself. A new card section is a
+  `Section` here plus a renderer in `section_texts`.
+- `raids.py`: raids are WarcraftLogs zones (read once a day into
+  `wcl_zones`; the ones that count are `RAID_ZONE_IDS` /
+  `RAID_PREVIOUS_ZONE_IDS`), the guild on WarcraftLogs
+  (`WARCRAFTLOGS_GUILD_ID`; its server and region come from WarcraftLogs),
+  and a character's parses in every counted raid in one request
+  (`character_parses`, cached in `wcl_characters` for
+  `WARCRAFTLOGS_CACHE_HOURS`, not asked below `WARCRAFTLOGS_RESERVE_POINTS`
+  points left). The raid features use `raids.find` / `all_tiers` instead
+  of hardcoded tiers. `wcl_client.py` talks to `WARCRAFTLOGS_SITE`
+  (forever.warcraftlogs.com); every WarcraftLogs URL comes from its
+  helpers (`report_url`, `character_url`, `guild_url`). WarcraftLogs
+  points are per field even when aliased into one request: keep requests
+  few and cache them (`docs/wow-forever-api.md`).
 - `card_stats.py`: statistics on the application card, `/lookup` and the
   application pages, e.g. raid boss kills, from the character's
   achievement statistics (read by `gear.fetch`, stored as
@@ -170,8 +196,9 @@ version or raid tier is a configuration change.
   ruleset that isn't the guild's (`CHARACTER_RULESETS`) are flagged. Item
   icons: `wow_api.icon_urls` lists fallback addresses, since Blizzard's
   image server lacks some icons under the Forever path. WarcraftLogs
-  parses on applications are optional (`APPLICATION_WARCRAFTLOGS_ENABLED`)
-  until WarcraftLogs covers Forever.
+  parses on applications and `/lookup` (`APPLICATION_WARCRAFTLOGS_ENABLED`)
+  come from `raids.character_parses` through `ApplyCog.warcraftlogs`, which
+  never raises; Blizzard's raid encounters are still empty on Forever.
 - `roster.py`: the guild roster: in-game characters (from the guild's
   Blizzard roster and character profiles), their levels, links to Discord
   members (one main each), specs, and level-up events. Shared by
@@ -397,15 +424,16 @@ set in the dashboard.
 - Rank sync (done: promotions): Rank sync page and channel. Possible next:
   the other direction (in-game rank without the Discord role).
 - Phase 4 (in progress): applications moved to Blizzard data (gear check
-  with gear, enchants and talents; roster link on approval; WarcraftLogs
-  optional). Applications page done (list, detail with gear/stats,
-  approve/deny/reset/refresh/archive). Next: WarcraftLogs parses on
-  applications and the raid features once WarcraftLogs covers Forever.
-- Phase 4 (remaining): Raid summaries, Raid logs, Attendance, Tier recap,
-  Records, and the raid cache tools (`/raidsummary-refresh-cache`,
-  `/raidsummary-refresh-report`). These all depend
-  on TBC-era data sources, so plan them together with the WoW Forever data
-  model rather than polishing what's there.
+  with gear, enchants and talents; roster link on approval). Applications
+  page done (list, detail with gear/stats, approve/deny/reset/refresh/
+  archive). WarcraftLogs parses on applications, `/lookup` and both pages
+  (done), and the card's layout on the Card layout page (done).
+- Phase 4 (raids, in progress): raids are WarcraftLogs zones (`raids.py`),
+  the site and guild are settings, and raid summaries run on Forever
+  reports (role composition and kill counts in the same request as the
+  fights). Still to look at on Forever data: Raid logs, Attendance, Tier
+  recap, Records, the raid cache tools (`/raidsummary-refresh-cache`,
+  `/raidsummary-refresh-report`), and dashboard pages for raids.
 - Public access (done: groundwork): the dashboard can be reached from the
   internet behind Caddy, with Discord login required for everything and
   admin/moderator/reviewer/viewer levels (viewer built, off by default).

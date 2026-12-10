@@ -110,7 +110,7 @@ class ProfessionAndRulesetTests(unittest.TestCase):
         s = gear.summarise(PROFILE, {"equipped_items": []}, None, professions=self.PROFESSIONS)
         self.assertEqual(s["professions"], [{"id": 197, "name": "Tailoring", "skill": 63, "max": 150, "primary": True},
                                             {"id": 185, "name": "Cooking", "skill": 16, "max": 75, "primary": False}])
-        text = application_card.stats_block({"gear": s, "icons": {"profession:197": "<:tailoring:1>"}})
+        text = application_card.professions_block({"gear": s, "icons": {"profession:197": "<:tailoring:1>"}})
         self.assertIn("**Professions** <:tailoring:1> Tailoring 63/150", text)  # primaries only
         self.assertNotIn("Cooking", text)
 

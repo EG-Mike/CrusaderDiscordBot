@@ -10,7 +10,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
-  BarChart3,
+  BarChart3, LayoutList,
   Check,
   ClipboardList,
   ExternalLink,
@@ -28,6 +28,7 @@ import { fullDateTime, timeAgo, useNow } from "../lib/time";
 import { CLASS_COLORS } from "../lib/wow";
 import { Avatar } from "../components/Audit";
 import { CardStatisticsCard, GearCard, ProfessionsCard, StatsCard, TalentsCard } from "../components/Gear";
+import { ParsesCard } from "../components/Parses";
 import { useToast } from "../components/Toast";
 import { Badge, Button, Dialog, EmptyState, SectionHeader, Segmented, Skeleton, StatTile } from "../components/ui";
 
@@ -156,6 +157,9 @@ export function ApplicationsPage() {
           <>
             <Link to="/applications/statistics" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-raised/60 px-3.5 text-[13px] font-medium transition hover:border-faint hover:bg-raised">
               <BarChart3 className="h-3.5 w-3.5" /> Card statistics
+            </Link>
+            <Link to="/applications/card-layout" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-raised/60 px-3.5 text-[13px] font-medium transition hover:border-faint hover:bg-raised">
+              <LayoutList className="h-3.5 w-3.5" /> Card layout
             </Link>
             <Button icon={<Archive className="h-3.5 w-3.5" />} onClick={() => setArchiveOpen(true)} disabled={!data || Boolean(data.archive_problem) || decided === 0} title={data?.archive_problem ?? undefined}>
               Archive decided
@@ -567,16 +571,7 @@ export function ApplicationPage() {
           {g && <CardStatisticsCard statistics={a.statistics} />}
           {g && <StatsCard groups={g.stat_groups} />}
           {g && <ProfessionsCard professions={g.professions} />}
-          <section className="card px-4 py-3 md:px-5">
-            <div className="label mb-1">WarcraftLogs</div>
-            {a.warcraftlogs.text ? (
-              <p className="whitespace-pre-line text-[13px] text-muted">{a.warcraftlogs.text.replace(/\*\*/g, "")}</p>
-            ) : (
-              <p className="text-faint">
-                {a.warcraftlogs.enabled ? "No parses found for this character." : "Parses show here once WarcraftLogs covers WoW Forever (Settings, Applications)."}
-              </p>
-            )}
-          </section>
+          <ParsesCard parses={a.warcraftlogs.parses} enabled={a.warcraftlogs.enabled} legacyText={a.warcraftlogs.text} />
         </div>
       </div>
     </>
