@@ -963,3 +963,113 @@ export interface RankSyncOverview {
   classes?: WowClass[];
   post?: { channel_id: string; channel_name: string; updated: number | null; problem: string | null } | null;
 }
+
+// --- Raid nights and attendance (webapi/raids_api.py) ------------------------
+
+export type RaidKind = "untagged" | "main" | "alt" | "other";
+export type RaidStatus = "open" | "processed" | "closed";
+
+export interface RaidReport {
+  code: string;
+  /** The report on WarcraftLogs (built by the server, per game version). */
+  url: string;
+  title: string | null;
+  owner: string | null;
+  zone_name: string | null;
+  start: string | null;
+  /** Null (or the start) while the log is still live. */
+  end: string | null;
+  added_by: string | null;
+}
+
+export interface RaidNight {
+  id: number;
+  raid_date: string;
+  label: string;
+  kind: RaidKind;
+  status: RaidStatus;
+  zone_name: string | null;
+  tagged_by: string | null;
+  tagged_at: string | null;
+  processed_by: string | null;
+  processed_at: string | null;
+  auto: boolean;
+  /** How many characters were in its boss kills (finished nights). */
+  players: number;
+  players_at: string | null;
+  players_error: string | null;
+  primary_code: string | null;
+  /** When it's finished (main, alt) or closed (the rest) on its own. */
+  cutoff_at: string;
+  /** Tagged by the bot's guess (it tags nights itself when set to). */
+  tagged_by_bot: boolean;
+  /** The bot's guess of an open night's tag, while suggestions are on. */
+  suggestion: { kind: Exclude<RaidKind, "untagged"> | null; reason: string } | null;
+  /** The last event in any of its logs. */
+  last_activity: string | null;
+  /** Set when it looked over: no new events since this time. */
+  ended_at: string | null;
+  /** Its raid summary's post, however it was posted. */
+  summary_url: string | null;
+  summary_at: string | null;
+  /** Why the bot couldn't post the summary itself. */
+  summary_error: string | null;
+  /** What happens once it's finished (main and alt raids). */
+  after: "nothing" | "prompt" | "post" | null;
+  message_url: string | null;
+  reports: RaidReport[];
+}
+
+export interface RaidList {
+  nights: RaidNight[];
+  more: boolean;
+  site: string;
+  cutoff: string;
+  timezone: string;
+  auto_tag: "off" | "suggest" | "tag";
+  main_days: string[];
+  /** 0: raids only end at the cutoff. */
+  idle_minutes: number;
+  finish_when_over: boolean;
+  wcl_ready: boolean;
+  source_channel: boolean;
+  repost_channel: boolean;
+  summaries: boolean;
+}
+
+export interface RaidMemberRef {
+  id: string;
+  name: string | null;
+}
+
+export interface RaidNightDetail extends RaidNight {
+  player_list: { name: string; kills: number; class_id: number | null; member: RaidMemberRef | null }[];
+  excused: { member: RaidMemberRef; reason: string | null; by: string | null; at: string }[];
+  classes: WowClass[];
+}
+
+export type AttendanceState = "present" | "excused" | "absent";
+export type AttendanceCategory = "promote" | "demote" | "watch_promote" | "watch_demote" | "regular" | "fresh";
+
+export interface AttendancePerson {
+  id: string;
+  name: string;
+  avatar_url: string | null;
+  regular: boolean;
+  /** False: no character linked on the roster; matched by nickname. */
+  linked: boolean;
+  characters: string[];
+}
+
+export interface AttendanceOverview {
+  nights: { id: number; raid_date: string; zone_name: string | null; label: string; players: number }[];
+  window: number;
+  min_attended: number;
+  min_kills: number;
+  members: (AttendancePerson & { nights: AttendanceState[]; attended: number; category: AttendanceCategory })[];
+  excluded: (AttendancePerson & { reason: string | null; since: string | null; by: string | null })[];
+  /** Characters in counted raids that aren't linked to anyone tracked. */
+  unmatched: { name: string; raids: number }[];
+  channel: boolean;
+  roles_set: boolean;
+}

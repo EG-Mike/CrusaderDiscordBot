@@ -30,6 +30,10 @@ CHARACTER_RULESETS = []
 # next to the database, not here.
 GUILD_DISPLAY_NAME = ""
 
+# The guild's time zone (IANA name): raid dates, the daily raid-log cutoff
+# and times in Discord messages are in this zone.
+GUILD_TIMEZONE = "Europe/Amsterdam"
+
 
 # --- Discord server: channels, roles and realm ---
 # Set these in the web dashboard (Settings, or the setup guide). The values
@@ -707,39 +711,52 @@ REGULAR_ROLE_ID = 1337905799061700709
 # the broader MOD_ROLE_ID gate (which can Summarize/refresh but not tag).
 ORGANIZER_ROLE_ID = 1337905891667742770
 
-# --- Raid log tagging (cogs/raid_logs.py) ---
-# Daily cutoff ("HH:MM", 24h, Europe/Amsterdam - same TZ convention as
-# raid_summary.py's AMSTERDAM_TZ) past which a tagged-but-not-yet-summarized
-# Main/Alt raid log auto-completes the automatable part of Summarize (see
-# RaidLogsCog._auto_summarize_loop). Main/alt raids reliably start
-# 20:00-20:30 and never run past midnight, so a fixed same-day cutoff is
-# safe - see the module docstring for why this isn't WCL's report.endTime
-# or a boss-kill trigger instead (both look identical to "raid over" on a
-# report that's just paused between two nights of the same raid).
+# --- Raid nights and attendance (raid_nights.py, raid_attendance.py) ---
+# Daily cutoff ("HH:MM", 24h, GUILD_TIMEZONE): a raid night tagged Main or
+# Alt that wasn't finished by hand is finished at this time on its date;
+# untagged and "Other" nights are closed. A fixed time rather than
+# WarcraftLogs' "report ended", which looks the same as a raid paused
+# between two nights.
 RAID_LOG_AUTO_SUMMARIZE_TIME = "23:59"
 
-# How close together (in minutes) two "started a new report" posts for the
-# same zone have to be to be treated as simultaneous duplicate live-logs
-# (multiple people starting a log for the same raid at once) rather than two
-# genuinely different logs - see RaidLogsCog._find_duplicate_entry.
+# Reports of the same raid started this many minutes apart (several people
+# logging) go on one raid night.
 RAID_LOG_DUPLICATE_WINDOW_MINUTES = 20
 
-ATTENDANCE_WINDOW = 5           # how many of the most recent tagged main-raid
-                                # logs count toward eligibility
-ATTENDANCE_MIN_ATTENDED = 3     # out of ATTENDANCE_WINDOW, needed to be
-                                # Regular-eligible (or keep Regular status)
-ATTENDANCE_MIN_KILLS_PER_LOG = 1  # boss kills needed within a single log's
-                                   # roster to count as "attended" that week
-ATTENDANCE_INCLUDE_BASELINE = 4   # assumed attended count (out of
-                                   # ATTENDANCE_WINDOW) applied for one
-                                   # /checkattendance run after re-including
-                                   # someone who was excused
+# When the main raids are: weekdays ("mon".."sun") and the window their
+# first log starts in ("HH:MM", GUILD_TIMEZONE). A night of a current raid
+# (RAID_ZONE_IDS) on such a day and time is suggested as Main raid, one at
+# another time as Alt raid; a previous raid (RAID_PREVIOUS_ZONE_IDS) as Alt
+# raid, any other zone as Other. No days: no Main/Alt suggestion.
+RAID_MAIN_DAYS = []
+RAID_MAIN_START_EARLIEST = "19:00"
+RAID_MAIN_START_LATEST = "21:30"
 
-ROSTER_FRESH_ACTIVITY_WINDOW = 5  # the Raider Roster message only lists
-                                    # Fresh members active in at least one of
-                                    # this many recent logs (Regular members
-                                    # are always shown regardless) - keeps
-                                    # the roster usable at large Fresh counts
+# What happens with the suggestion: "off", "suggest" (shown, the organizer
+# clicks) or "tag" (an untagged night is tagged once; a reset sticks).
+RAID_LOG_AUTO_TAG = "suggest"
+
+# A night whose logs had boss fights and got no new events for this many
+# minutes is over (0: only the daily cutoff ends nights). A logger left
+# running keeps a report's end moving, so the cutoff stays the fallback.
+RAID_LOG_IDLE_MINUTES = 40
+# Finish main and alt nights as soon as they're over, instead of at the
+# cutoff. A night finished this way that gets new fights before the cutoff
+# is read again once it's over again.
+RAID_LOG_FINISH_WHEN_OVER = True
+# How often open nights' logs are checked (1 WarcraftLogs point per log).
+RAID_LOG_CHECK_MINUTES = 10
+
+# What happens after a main / alt raid is finished: "nothing", "prompt"
+# (the "Post raid summary" button for moderators, who paste the loot) or
+# "post" (the bot posts the summary itself; loot, note and media are added
+# afterwards with the summary's buttons, and moderators are told).
+RAID_AFTER_MAIN = "prompt"
+RAID_AFTER_ALT = "prompt"
+
+ATTENDANCE_WINDOW = 5             # how many of the most recent finished main raids count
+ATTENDANCE_MIN_ATTENDED = 3       # out of ATTENDANCE_WINDOW, needed to become or stay Regular
+ATTENDANCE_MIN_KILLS_PER_LOG = 1  # boss kills in one raid that count as attending it
 
 # --- Raid summary feature (cogs/raid_summary.py) ---
 

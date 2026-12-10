@@ -26,6 +26,8 @@ import LookupPage from "./pages/Lookup";
 import CraftingPage from "./pages/Crafting";
 import AuctionPricesPage from "./pages/AuctionPrices";
 import RankSyncPage from "./pages/RankSync";
+import RaidsPage from "./pages/Raids";
+import AttendancePage from "./pages/Attendance";
 import NameTagsPage from "./pages/NameTags";
 import CardStatisticsPage from "./pages/CardStatistics";
 import CardLayoutPage from "./pages/CardLayout";
@@ -101,6 +103,9 @@ export default function App() {
           <Route path="/crafting" element={<RequireLevel level="viewer"><CraftingPage /></RequireLevel>} />
           <Route path="/auction-prices" element={<RequireLevel level="moderator"><AuctionPricesPage /></RequireLevel>} />
           <Route path="/rank-sync" element={<RequireLevel level="moderator"><RankSyncPage /></RequireLevel>} />
+          <Route path="/raids" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
+          <Route path="/raids/:id" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
+          <Route path="/attendance" element={<RequireLevel level="moderator"><AttendancePage /></RequireLevel>} />
           <Route path="/name-tags" element={<RequireLevel level="moderator"><NameTagsPage /></RequireLevel>} />
           <Route path="/applications" element={<RequireLevel level="reviewer"><ApplicationsPage /></RequireLevel>} />
           <Route path="/applications/statistics" element={<RequireLevel level="moderator"><CardStatisticsPage /></RequireLevel>} />

@@ -64,14 +64,14 @@ export const NAV: { group: string; items: NavItem[] }[] = [
       { to: "/crafting", label: "Crafting", icon: Hammer, level: "viewer" },
       { to: "/auction-prices", label: "Auction prices", icon: Coins, level: "moderator" },
       { to: "/applications", label: "Applications", icon: ClipboardList, level: "reviewer", count: (status) => status.counts.pending_applications },
-      { to: "/attendance", label: "Attendance", icon: CalendarCheck, level: "moderator", soon: true },
+      { to: "/attendance", label: "Attendance", icon: CalendarCheck, level: "moderator" },
     ],
   },
   {
     group: "Raids",
     items: [
+      { to: "/raids", label: "Raid nights", icon: FileText, level: "moderator" },
       { to: "/raid-summaries", label: "Raid summaries", icon: Swords, level: "moderator", soon: true },
-      { to: "/raid-logs", label: "Raid logs", icon: FileText, level: "moderator", soon: true },
       { to: "/records", label: "Records", icon: Trophy, level: "moderator", soon: true },
       { to: "/tier-recap", label: "Tier recap", icon: BarChart3, level: "moderator", soon: true },
     ],

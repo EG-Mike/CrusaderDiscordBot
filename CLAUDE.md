@@ -175,6 +175,41 @@ version or raid tier is a configuration change.
   helpers (`report_url`, `character_url`, `guild_url`). WarcraftLogs
   points are per field even when aliased into one request: keep requests
   few and cache them (`docs/wow-forever-api.md`).
+- `raid_nights.py`: raid nights: the WarcraftLogs reports of one raid
+  together (same local date and raid, started within
+  `RAID_LOG_DUPLICATE_WINDOW_MINUTES`; moved by hand on the Raid nights
+  page when that guesses wrong), tagged untagged/main/alt/other, status
+  open/processed/closed. Finishing stores who was in the boss kills
+  (`raid_night_players`: per name the most kills in any of the night's
+  logs), so attendance never asks WarcraftLogs again. Main and alt nights
+  finish on their own at `RAID_LOG_AUTO_SUMMARIZE_TIME`, the rest close;
+  tagging a closed night opens it. The bot guesses the tag
+  (`raid_nights.suggest`: current/previous raid, `RAID_MAIN_DAYS` and the
+  main start window) and shows or sets it once (`RAID_LOG_AUTO_TAG`,
+  `auto_tagged`); `RaidLogsCog.watch` reads running nights' logs every
+  `RAID_LOG_CHECK_MINUTES` (1 point each) and marks a night over after
+  `RAID_LOG_IDLE_MINUTES` without events (`ended_ms`), finishing main/alt
+  ones (`RAID_LOG_FINISH_WHEN_OVER`) and re-reading an auto-finished night
+  that went on. After finishing, per kind (`RAID_AFTER_MAIN` /
+  `RAID_AFTER_ALT`): nothing, the summary button for moderators, or
+  `RaidLogsCog.post_summary` (`RaidSummaryCog.post_automatically`: no
+  loot, clear status from the kills; the night keeps `summary_url`, set
+  however the summary is posted). Notices are the "raid_summary_*" bot
+  messages. `cogs/raid_logs.py` takes only report
+  links from the webhook channel (`RAID_LOGS_CHANNEL_ID`), reads the rest
+  with `wcl.get_report_info` (1 point), keeps one message per night in
+  `RAID_LOGS_REPOST_CHANNEL_ID`, and holds the interaction-free actions
+  (`add_link`, `tag`, `reset`, `finish`, `recount`, `move_report`,
+  `remove_report`) the dashboard calls too. `guild_time.py`: the guild's
+  time zone (`GUILD_TIMEZONE`) for raid dates, the cutoff and times in
+  messages.
+- `raid_attendance.py`: attendance over the last `ATTENDANCE_WINDOW`
+  finished main nights; who is who from the roster's links (every linked
+  character, alts included; nickname fallback flagged), excusals per raid,
+  members left out for a while (taking them back excuses the main raids
+  finished meanwhile), and characters in the raids linked to nobody.
+  `cogs/attendance.py` keeps the attendance channel's messages; the
+  dashboard's Raid nights and Attendance pages are `webapi/raids_api.py`.
 - `card_stats.py`: statistics on the application card, `/lookup` and the
   application pages, e.g. raid boss kills, from the character's
   achievement statistics (read by `gear.fetch`, stored as
@@ -431,9 +466,14 @@ set in the dashboard.
 - Phase 4 (raids, in progress): raids are WarcraftLogs zones (`raids.py`),
   the site and guild are settings, and raid summaries run on Forever
   reports (role composition and kill counts in the same request as the
-  fights). Still to look at on Forever data: Raid logs, Attendance, Tier
-  recap, Records, the raid cache tools (`/raidsummary-refresh-cache`,
-  `/raidsummary-refresh-report`), and dashboard pages for raids.
+  fights). Step 1 of the raid-log workflow done: raid nights from report
+  links, attendance from roster links, Raid nights and Attendance pages.
+  Step 2 done: tag suggestions (or the bot tagging) from the main raid
+  days and times, and end-of-raid detection from the logs' last event.
+  Step 3 done: per raid type what happens after a raid (nothing, a
+  moderator posts the summary, or the bot posts it without loot).
+  Still to look at on Forever data: Tier recap, Records, the raid cache
+  tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the
   internet behind Caddy, with Discord login required for everything and
   admin/moderator/reviewer/viewer levels (viewer built, off by default).

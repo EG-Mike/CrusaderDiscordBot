@@ -28,7 +28,7 @@ from threading import RLock
 _LOCK = RLock()
 _CONN = None
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA = [
     # Generic key -> JSON record store, one "store" per former JSON file
@@ -432,6 +432,78 @@ _SCHEMA = [
         PRIMARY KEY (site, lookup)
     )
     """,
+    # Raid nights (raid_nights.py): one raid with its WarcraftLogs reports
+    # (several people often log the same raid), its kind (untagged, main,
+    # alt, other) and status (open, processed, closed), the Discord message
+    # it's shown on, and who was in its boss kills once processed.
+    """
+    CREATE TABLE IF NOT EXISTS raid_nights (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        site         TEXT NOT NULL,
+        raid_date    TEXT NOT NULL,
+        kind         TEXT NOT NULL DEFAULT 'untagged',
+        status       TEXT NOT NULL DEFAULT 'open',
+        zone_id      INTEGER,
+        zone_name    TEXT,
+        tagged_by    TEXT,
+        tagged_at    TEXT,
+        processed_by TEXT,
+        processed_at TEXT,
+        auto         INTEGER NOT NULL DEFAULT 0,
+        primary_code TEXT,
+        players_at   TEXT,
+        players_error TEXT,
+        channel_id   INTEGER,
+        message_id   INTEGER,
+        created_at   TEXT NOT NULL,
+        updated_at   TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS raid_night_reports (
+        site              TEXT NOT NULL,
+        code              TEXT NOT NULL,
+        night_id          INTEGER NOT NULL,
+        title             TEXT,
+        owner             TEXT,
+        zone_id           INTEGER,
+        zone_name         TEXT,
+        start_ms          INTEGER,
+        end_ms            INTEGER,
+        source_message_id INTEGER,
+        added_by          TEXT,
+        added_at          TEXT NOT NULL,
+        PRIMARY KEY (site, code)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS raid_night_players (
+        night_id INTEGER NOT NULL,
+        name     TEXT NOT NULL,
+        kills    INTEGER NOT NULL,
+        PRIMARY KEY (night_id, name)
+    )
+    """,
+    # Attendance (raid_attendance.py): a member excused for one main raid
+    # (counts as attended), and members left out of attendance for a while.
+    """
+    CREATE TABLE IF NOT EXISTS attendance_excusals (
+        night_id   INTEGER NOT NULL,
+        discord_id INTEGER NOT NULL,
+        reason     TEXT,
+        by_name    TEXT,
+        at         TEXT NOT NULL,
+        PRIMARY KEY (night_id, discord_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS attendance_exclusions (
+        discord_id INTEGER PRIMARY KEY,
+        reason     TEXT,
+        by_name    TEXT,
+        since      TEXT NOT NULL
+    )
+    """,
     # Web dashboard login sessions. Only a SHA-256 of the cookie token is
     # stored, so a leaked database file can't be replayed as a login.
     """
@@ -456,6 +528,12 @@ _ADDED_COLUMNS = [
     ("crafting_featured", "category", "TEXT"),       # the recipe's category in Blizzard's list
     ("crafting_featured", "difficulty", "REAL"),     # 0 (easiest) .. 1 (hardest) within its category
     ("crafting_featured", "position", "INTEGER"),    # a moderator's order within the profession; NULL = by difficulty
+    ("raid_nights", "ended_ms", "INTEGER"),          # the logs' last event when the night was seen to be over
+    ("raid_nights", "ended_at", "TEXT"),             # when that was noticed
+    ("raid_nights", "auto_tagged", "INTEGER NOT NULL DEFAULT 0"),  # the bot tagged it once (never again)
+    ("raid_nights", "summary_url", "TEXT"),          # its raid summary's post, once posted from the night
+    ("raid_nights", "summary_at", "TEXT"),
+    ("raid_nights", "summary_error", "TEXT"),        # why the bot couldn't post it
 ]
 
 

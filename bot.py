@@ -87,15 +87,10 @@ EXTENSIONS = ["cogs.apply"] + [name for name, enabled in OPTIONAL_EXTENSIONS if 
 # FEATURE_* flags) - neither crashes without it (their bot.get_cog()
 # lookups already degrade gracefully), but silently doing nothing isn't
 # obvious from the console, so flag the misconfiguration loudly instead.
-if config.FEATURE_RAID_LOGS_ENABLED and not config.FEATURE_RAID_SUMMARY_ENABLED:
+if config.FEATURE_ATTENDANCE_ENABLED and not config.FEATURE_RAID_LOGS_ENABLED:
     log.warning(
-        "FEATURE_RAID_LOGS_ENABLED is True but FEATURE_RAID_SUMMARY_ENABLED is False - "
-        "raid_logs.py's Summarize automation needs raid_summary.py's cog and won't work."
-    )
-if config.FEATURE_RAID_LOGS_ENABLED and not config.FEATURE_ATTENDANCE_ENABLED:
-    log.warning(
-        "FEATURE_RAID_LOGS_ENABLED is True but FEATURE_ATTENDANCE_ENABLED is False - "
-        "raid_logs.py's main-raid automation needs attendance.py's cog and won't work."
+        "FEATURE_ATTENDANCE_ENABLED is True but FEATURE_RAID_LOGS_ENABLED is False - "
+        "attendance counts finished main raids, which come from raid_logs.py; none will be added."
     )
 if config.FEATURE_TIER_RETROSPECTIVE_ENABLED and not config.FEATURE_RAID_SUMMARY_ENABLED:
     log.warning(
