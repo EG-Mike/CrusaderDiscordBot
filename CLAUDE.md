@@ -183,7 +183,14 @@ version or raid tier is a configuration change.
   (`raid_night_players`: per name the most kills in any of the night's
   logs), so attendance never asks WarcraftLogs again. Main and alt nights
   finish on their own at `RAID_LOG_AUTO_SUMMARIZE_TIME`, the rest close;
-  tagging a closed night opens it. `cogs/raid_logs.py` takes only report
+  tagging a closed night opens it. The bot guesses the tag
+  (`raid_nights.suggest`: current/previous raid, `RAID_MAIN_DAYS` and the
+  main start window) and shows or sets it once (`RAID_LOG_AUTO_TAG`,
+  `auto_tagged`); `RaidLogsCog.watch` reads running nights' logs every
+  `RAID_LOG_CHECK_MINUTES` (1 point each) and marks a night over after
+  `RAID_LOG_IDLE_MINUTES` without events (`ended_ms`), finishing main/alt
+  ones (`RAID_LOG_FINISH_WHEN_OVER`) and re-reading an auto-finished night
+  that went on. `cogs/raid_logs.py` takes only report
   links from the webhook channel (`RAID_LOGS_CHANNEL_ID`), reads the rest
   with `wcl.get_report_info` (1 point), keeps one message per night in
   `RAID_LOGS_REPOST_CHANNEL_ID`, and holds the interaction-free actions
@@ -456,8 +463,10 @@ set in the dashboard.
   reports (role composition and kill counts in the same request as the
   fights). Step 1 of the raid-log workflow done: raid nights from report
   links, attendance from roster links, Raid nights and Attendance pages.
-  Next: step 2 (tag suggestions, end-of-raid detection), step 3 (per raid
-  type what happens after a raid, e.g. posting the summary by itself).
+  Step 2 done: tag suggestions (or the bot tagging) from the main raid
+  days and times, and end-of-raid detection from the logs' last event.
+  Next: step 3 (per raid type what happens after a raid, e.g. posting the
+  summary by itself).
   Still to look at on Forever data: Tier recap, Records, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the

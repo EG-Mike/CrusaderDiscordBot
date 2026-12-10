@@ -747,13 +747,29 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    raid when it starts within "Same raid when logs start within" (20 minutes)
    of one of its logs. A wrong guess is fixed on the Raid nights page (move a
    log to another night, or a night of its own).
-4. **Finishing**: Finish raid, or on its own at "Finish raids automatically
-   at" (23:59) in the guild's time zone (Settings, Guild, Time zone).
-   Finishing a main raid updates attendance; a main or alt raid then gets the
+4. **Tag suggestions** (Settings, Features, Raid logs): pick your "Main raid
+   days" and the times main raids start between. Once WarcraftLogs knows
+   the raid (the first boss fight), the bot guesses the tag: a current raid
+   on a main raid day and time is a main raid, at another time an alt raid;
+   a previous raid is an alt raid, any other raid Other. "Tag suggestions"
+   decides what happens with the guess: nothing, shown (the suggested button
+   is green in Discord, and the Raid nights page has a "Tag" button), or
+   tagged by the bot itself, once (a reset or another tag by an organizer
+   sticks).
+5. **End of the raid**: every 10 minutes the logs of running raids are read
+   (1 WarcraftLogs point per log). A raid whose logs had fights and got
+   nothing new for "Raid is over after" (40 minutes) looks over, and a main
+   or alt raid is then finished ("Finish raids when they're over"). If the
+   raid carries on later that day, its logs are read again once it's over
+   again. A logger left running keeps a log going, so the time below stays
+   the fallback.
+6. **Finishing**: Finish raid, when it's over (above), or at the latest at
+   "Finish raids automatically at" (23:59) in the guild's time zone
+   (Settings, Guild, Time zone). Finishing a main raid updates attendance; a main or alt raid then gets the
    "Post raid summary" button in the moderator channel (the loot paste needs
    a person). Nights still untagged or Other at that time are closed; tagging
    one later on the dashboard opens it again.
-5. **Attendance channel** (Settings, Features, Attendance): the explainer, the
+7. **Attendance channel** (Settings, Features, Attendance): the explainer, the
    main raids that count, and the overview (who can become Regular, who's
    below the threshold, who is left out, and characters in the raids that
    aren't linked to anyone). Who is who comes from the guild roster's links
@@ -761,8 +777,10 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    without one are matched by nickname and marked ⚠️.
 
 WarcraftLogs points: finishing a night reads each of its logs once (about
-27 points for a full raid), reused by the raid summary. Attendance costs
-nothing after that.
+27 points for a full raid), reused by the raid summary. Watching running
+raids costs 1 point per log per check (about 6 an hour per log), only until
+the day's finish time; with suggestions off and "Raid is over after" at 0,
+nothing is watched. Attendance costs nothing after that.
 
 Upgrading from the TBC version: the old attendance log list, alt links,
 main-name overrides and excused names are left in the data store but no

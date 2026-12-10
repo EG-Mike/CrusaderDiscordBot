@@ -70,6 +70,14 @@ def _iso_ms(ms) -> Optional[str]:
     return moment.isoformat() if moment else None
 
 
+def _suggestion(night: dict) -> Optional[dict]:
+    """The bot's guess of an open night's tag, while suggestions are on."""
+    if night["status"] != "open" or raid_nights.auto_tag_mode() == "off":
+        return None
+    kind, reason = raid_nights.suggest(night)
+    return {"kind": kind, "reason": reason}
+
+
 def _night(bot, night: dict, players: Optional[dict] = None) -> dict:
     guild = auth.guild_for(bot)
     message_url = None
@@ -84,6 +92,10 @@ def _night(bot, night: dict, players: Optional[dict] = None) -> dict:
         "players_at": night["players_at"], "players_error": night["players_error"],
         "primary_code": night["primary_code"],
         "cutoff_at": raid_nights.cutoff_for(night["raid_date"]).isoformat(),
+        "tagged_by_bot": night["tagged_by"] == raid_nights.BOT_TAGGER,
+        "suggestion": _suggestion(night),
+        "last_activity": _iso_ms(raid_nights.last_activity_ms(night)),
+        "ended_at": _iso_ms(night["ended_ms"]),
         "message_url": message_url,
         "reports": [{"code": r["code"], "url": r["url"], "title": r["title"], "owner": r["owner"],
                      "zone_name": r["zone_name"], "start": _iso_ms(r["start_ms"]), "end": _iso_ms(r["end_ms"]),
@@ -118,6 +130,10 @@ async def list_raids(request):
         "site": raids.site(),
         "cutoff": f"{hour:02d}:{minute:02d}",
         "timezone": raid_nights.guild_timezone().key,
+        "auto_tag": raid_nights.auto_tag_mode(),
+        "main_days": raid_nights.main_days(),
+        "idle_minutes": max(0, int(config.RAID_LOG_IDLE_MINUTES or 0)),
+        "finish_when_over": bool(config.RAID_LOG_FINISH_WHEN_OVER),
         "wcl_ready": cog._wcl_ready(),
         "source_channel": bool(cog.source_channel_id),
         "repost_channel": bool(cog.repost_channel_id),

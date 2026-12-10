@@ -2,10 +2,12 @@
 // report becomes part of a raid night, several logs of one raid together.
 // Tag a night main, alt or other, finish it (players are read once and
 // stored, attendance follows), move logs between nights when the grouping
-// guessed wrong, and add a log the webhook never posted.
+// guessed wrong, and add a log the webhook never posted. The bot guesses
+// each night's tag (from the raid and its start time) and notices when a
+// raid is over (no new events in its logs for a while).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { ApiError, api, type RaidKind, type RaidList, type RaidNight, type RaidNightDetail, type RaidStatus } from "../lib/api";
 import { useLive } from "../lib/live";
 import { shortDateTime, timeAgo, useNow } from "../lib/time";
@@ -54,11 +56,15 @@ function NightRow({ night, active }: { night: RaidNight; active: boolean }) {
           <span className="truncate font-medium">{night.zone_name ?? "Unknown raid"}</span>
           <Badge tone={KIND_TONE[night.kind]}>{KIND_LABEL[night.kind]}</Badge>
           {night.status !== "open" && <Badge tone={STATUS_TONE[night.status]}>{STATUS_LABEL[night.status]}</Badge>}
+          {night.kind === "untagged" && night.suggestion?.kind && (
+            <span className="text-2xs text-faint">{KIND_LABEL[night.suggestion.kind].toLowerCase()}?</span>
+          )}
         </div>
         <div className="mt-0.5 truncate text-2xs text-faint">
           {night.reports.length} log{night.reports.length === 1 ? "" : "s"}
           {owners.length > 0 && ` · ${owners.join(", ")}`}
           {night.status === "processed" && ` · ${night.players} players`}
+          {night.status === "open" && night.ended_at && " · looks over"}
         </div>
       </div>
     </Link>
@@ -189,6 +195,45 @@ function MoveDialog({
         ))}
       </div>
     </Dialog>
+  );
+}
+
+function Suggestion({
+  night,
+  list,
+  busy,
+  onTag,
+}: {
+  night: RaidNightDetail;
+  list: RaidList;
+  busy: boolean;
+  onTag: (kind: Exclude<RaidKind, "untagged">) => void;
+}) {
+  const s = night.suggestion!;
+  if (!s.kind) {
+    return (
+      <p className="text-2xs text-faint">
+        {list.main_days.length === 0 && night.zone_name ? (
+          <>
+            No suggestion: the main raid days aren't set.{" "}
+            <SettingsLink to="/settings?group=raid_logs#RAID_MAIN_DAYS" className="text-gold hover:underline">Set them</SettingsLink>
+          </>
+        ) : (
+          s.reason
+        )}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-gold/30 bg-gold/5 px-3 py-2">
+      <Sparkles className="h-4 w-4 shrink-0 text-gold" />
+      <p className="min-w-0 flex-1 text-xs">
+        Suggested: <span className="font-semibold">{KIND_LABEL[s.kind]}</span>. <span className="text-muted">{s.reason}</span>
+      </p>
+      <Button variant="primary" onClick={() => onTag(s.kind!)} loading={busy}>
+        Tag {KIND_LABEL[s.kind].toLowerCase()}
+      </Button>
+    </div>
   );
 }
 
@@ -323,13 +368,26 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
             {canFinish &&
               (cutoffPassed
                 ? "Its finish time has passed; it's finished on the next check, or click Finish raid. "
-                : `Finishes on its own at ${list.cutoff} (${list.timezone}), or click Finish raid when the raid is over. `)}
+                : list.finish_when_over && list.idle_minutes > 0
+                  ? `Finishes on its own when its logs have had nothing new for ${list.idle_minutes} minutes, at ${list.cutoff} (${list.timezone}) at the latest. `
+                  : `Finishes on its own at ${list.cutoff} (${list.timezone}), or click Finish raid when the raid is over. `)}
+            {night.tagged_by_bot && night.kind !== "untagged" && "Tagged by the bot from the raid and its start time; change it if it guessed wrong. "}
             {night.status === "closed" && "Closed at the cutoff without a raid tag. Tag it to open it again. "}
             {night.status === "processed" &&
-              `Finished by ${night.processed_by ?? `the ${list.cutoff} cutoff`}${night.processed_at ? ` ${timeAgo(night.processed_at, now)}` : ""}. ` +
+              `Finished ${night.processed_by ? `by ${night.processed_by}` : "automatically"}${night.processed_at ? ` ${timeAgo(night.processed_at, now)}` : ""}. ` +
                 (night.kind === "main" ? "Counts for attendance. " : "Doesn't count for attendance. ")}
             {night.status === "processed" && night.kind === "main" && list.summaries && "The raid summary button was posted for moderators."}
           </p>
+          {night.status === "open" && night.kind === "untagged" && night.suggestion && (
+            <Suggestion night={night} list={list} busy={busy === "tag"} onTag={(kind) => act("tag", { kind }, `Tagged ${KIND_LABEL[kind].toLowerCase()}.`)} />
+          )}
+          {night.status === "open" && (night.ended_at || night.last_activity) && (
+            <p className="text-2xs text-muted">
+              {night.ended_at
+                ? `Looks over: nothing new in its logs since ${time(night.ended_at)}.`
+                : `Last event in its logs ${timeAgo(night.last_activity!, now)}.`}
+            </p>
+          )}
           {night.players_error && <p className="text-2xs text-crimson">{night.players_error}</p>}
         </div>
       </section>
@@ -492,7 +550,7 @@ export default function RaidsPage() {
         <Skeleton className="h-96" />
       ) : (
         <>
-          {(!list.wcl_ready || !list.source_channel || !list.repost_channel) && (
+          {(!list.wcl_ready || !list.source_channel || !list.repost_channel || (list.auto_tag !== "off" && list.main_days.length === 0)) && (
             <div className="card mb-4 space-y-1 px-4 py-3 text-xs md:px-5">
               {!list.wcl_ready && (
                 <p className="text-crimson">
@@ -504,6 +562,12 @@ export default function RaidsPage() {
                 <p className="text-muted">
                   No WarcraftLogs channel is set, so new logs aren't picked up by themselves; add them here.{" "}
                   <SettingsLink to="/settings?group=raid_logs#RAID_LOGS_CHANNEL_ID" className="text-gold hover:underline">Set the channel</SettingsLink>
+                </p>
+              )}
+              {list.auto_tag !== "off" && list.main_days.length === 0 && (
+                <p className="text-muted">
+                  Set the days of your main raids, so the bot can tell main raids from alt raids.{" "}
+                  <SettingsLink to="/settings?group=raid_logs#RAID_MAIN_DAYS" className="text-gold hover:underline">Set the days</SettingsLink>
                 </p>
               )}
               {!list.repost_channel && (
@@ -543,8 +607,9 @@ export default function RaidsPage() {
             ) : (
               <div className="card hidden self-start lg:block">
                 <EmptyState icon={<CalendarDays className="h-6 w-6" />} title="Pick a raid night">
-                  Logs of the same raid started close together are put on one raid night. Raids tagged main or alt are finished at{" "}
-                  {list.cutoff} ({list.timezone}) if nobody finished them before.
+                  Logs of the same raid started close together are put on one raid night. Raids tagged main or alt are finished{" "}
+                  {list.finish_when_over && list.idle_minutes > 0 ? "when they're over, or" : ""} at {list.cutoff} ({list.timezone}) if nobody
+                  finished them before.
                 </EmptyState>
               </div>
             )}

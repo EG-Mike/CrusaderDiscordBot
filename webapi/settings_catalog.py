@@ -51,7 +51,8 @@ GROUPS: List[Tuple[str, str, str, str]] = [
     ("announcements", "features", "Announcements", "Writing and publishing announcements."),
     ("applications", "features", "Applications", "Applying to the guild, reviewing applications and archiving them."),
     ("attendance", "features", "Attendance", "Raid attendance and who qualifies for the Regular role."),
-    ("raid_logs", "features", "Raid logs", "Raid nights from WarcraftLogs reports: tagging them and finishing them."),
+    ("raid_logs", "features", "Raid logs", "Raid nights from WarcraftLogs reports: tagging them, noticing when "
+                                           "they're over and finishing them."),
     ("raid_summary", "features", "Raid summaries", "The raid recap posted after each raid."),
     ("raid_tiers", "features", "Raid tiers", "Which raids count: for parses on applications, raid summaries and "
                                              "attendance. The list comes from WarcraftLogs."),
@@ -113,6 +114,9 @@ _SLOTS = [("HEAD", "Head"), ("NECK", "Neck"), ("SHOULDER", "Shoulders"), ("BACK"
           ("WRIST", "Wrists"), ("HANDS", "Hands"), ("WAIST", "Waist"), ("LEGS", "Legs"), ("FEET", "Feet"),
           ("FINGER_1", "Ring 1"), ("FINGER_2", "Ring 2"), ("TRINKET_1", "Trinket 1"), ("TRINKET_2", "Trinket 2"),
           ("MAIN_HAND", "Main hand"), ("OFF_HAND", "Off hand"), ("RANGED", "Ranged")]
+
+WEEKDAYS = [("mon", "Monday"), ("tue", "Tuesday"), ("wed", "Wednesday"), ("thu", "Thursday"), ("fri", "Friday"),
+            ("sat", "Saturday"), ("sun", "Sunday")]
 
 CATALOG: Dict[str, Entry] = {
     # --- General -------------------------------------------------------------------
@@ -284,6 +288,37 @@ CATALOG: Dict[str, Entry] = {
         "raid_logs", "Same raid when logs start within",
         "Logs of the same raid started this close together go on one raid night (several people logging).",
         unit="minutes", advanced=True),
+
+    "RAID_MAIN_DAYS": Entry(
+        "raid_logs", "Main raid days",
+        "The days your main raids are on. A raid night of a current raid on one of these days, started in the "
+        "times below, is suggested as a main raid; at other times as an alt raid. None picked: no main or alt "
+        "suggestions.", widget="choice_list", choices=WEEKDAYS),
+    "RAID_MAIN_START_EARLIEST": Entry(
+        "raid_logs", "Main raids start from",
+        "The earliest time the first log of a main raid starts (24-hour clock, the guild's time zone).",
+        unit="HH:MM"),
+    "RAID_MAIN_START_LATEST": Entry(
+        "raid_logs", "Main raids start until",
+        "The latest time the first log of a main raid starts.", unit="HH:MM"),
+    "RAID_LOG_AUTO_TAG": Entry(
+        "raid_logs", "Tag suggestions",
+        "What the bot does with its guess of the raid night's tag. Tagging it itself does so once: an organizer "
+        "can still change or reset the tag.",
+        choices=[("off", "Nothing"), ("suggest", "Suggest it (the organizer clicks)"),
+                 ("tag", "Tag the raid night itself")]),
+    "RAID_LOG_IDLE_MINUTES": Entry(
+        "raid_logs", "Raid is over after",
+        "A raid night whose logs had boss fights and got nothing new for this long is over. 0: raids only end at "
+        "the time above. A log left running keeps a raid going until that time.", unit="minutes"),
+    "RAID_LOG_FINISH_WHEN_OVER": Entry(
+        "raid_logs", "Finish raids when they're over",
+        "Main and alt raids are finished as soon as they're over instead of at the time above. If the raid "
+        "carries on later that day, its logs are read again."),
+    "RAID_LOG_CHECK_MINUTES": Entry(
+        "raid_logs", "Check running raids every",
+        "How often the logs of running raids are checked for new fights. Each check uses a little of "
+        "WarcraftLogs' hourly limit.", unit="minutes", advanced=True),
 
     # --- Raid summaries ---------------------------------------------------------------------------
     "RAID_SUMMARY_FORUM_CHANNEL_ID": Entry(

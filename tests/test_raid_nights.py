@@ -2,7 +2,7 @@
 cog's actions and the Raids/Attendance dashboard API."""
 
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -23,7 +23,7 @@ from raid_nights import RaidNightError
 from webapi import auth, server
 
 FRESH, REGULAR, MOD = 501, 502, 503
-# 20:00 in Amsterdam on Wednesday 10 December 2026, in ms
+# 20:00 in Amsterdam on Thursday 10 December 2026, in ms
 EVENING = int(datetime(2026, 12, 10, 19, 0, tzinfo=timezone.utc).timestamp() * 1000)
 MINUTE = 60_000
 
@@ -152,6 +152,51 @@ class StateTests(Scoped):
         self.assertIn(newer["id"], [n["id"] for n in raid_nights.main_window(3)])
 
 
+class SuggestionTests(Scoped):
+    def setUp(self):
+        super().setUp()
+        self._schedule = mock.patch.multiple(
+            config, RAID_ZONE_IDS=[1007], RAID_PREVIOUS_ZONE_IDS=[1008], RAID_MAIN_DAYS=["thu"],
+            RAID_MAIN_START_EARLIEST="19:00", RAID_MAIN_START_LATEST="21:30")
+        self._schedule.start()
+
+    def tearDown(self):
+        self._schedule.stop()
+        super().tearDown()
+
+    def night(self, code, start_ms, zone_id=1007):
+        return raid_nights.add_report(code, info=info(start_ms, zone_id=zone_id))[0]
+
+    def test_suggestions(self):
+        self.assertEqual(raid_nights.suggest(self.night("AAAAaaaa1111", EVENING))[0], "main")
+        self.assertEqual(raid_nights.suggest(self.night("BBBBbbbb2222", EVENING + 150 * MINUTE))[0], "alt")  # 22:30
+        self.assertEqual(raid_nights.suggest(self.night("CCCCcccc3333", EVENING - 86_400_000))[0], "alt")  # Wed
+        self.assertEqual(raid_nights.suggest(self.night("DDDDdddd4444", EVENING, zone_id=1008))[0], "alt")
+        self.assertEqual(raid_nights.suggest(self.night("EEEEeeee5555", EVENING, zone_id=1009))[0], "other")
+        self.assertIsNone(raid_nights.suggest(self.night("FFFFffff6666", EVENING - 120 * MINUTE, zone_id=None))[0])
+        with mock.patch.object(config, "RAID_MAIN_DAYS", []):
+            kind, why = raid_nights.suggest(raid_nights.get(1))
+            self.assertIsNone(kind)
+            self.assertIn("main raid days", why)
+
+    def test_auto_tag_once_and_is_over(self):
+        night = self.night("AAAAaaaa1111", EVENING)
+        self.assertTrue(raid_nights.auto_tag(night["id"], "main"))
+        self.assertEqual(raid_nights.get(night["id"])["tagged_by"], raid_nights.BOT_TAGGER)
+        raid_nights.reset(night["id"])
+        self.assertFalse(raid_nights.auto_tag(night["id"], "main"))  # a reset sticks
+        self.assertEqual(raid_nights.get(night["id"])["kind"], "untagged")
+
+        raid_nights.update_report("AAAAaaaa1111", {"end_ms": EVENING + 60 * MINUTE})
+        night = raid_nights.get(night["id"])
+        at = raid_nights.from_ms(EVENING + 60 * MINUTE)
+        self.assertFalse(raid_nights.is_over(night, at + timedelta(minutes=39), 40))
+        self.assertTrue(raid_nights.is_over(night, at + timedelta(minutes=40), 40))
+        self.assertFalse(raid_nights.is_over(night, at + timedelta(minutes=400), 0))  # off
+        unknown = self.night("BBBBbbbb2222", EVENING + 300 * MINUTE, zone_id=None)
+        self.assertFalse(raid_nights.is_over(unknown, at + timedelta(hours=5), 40))  # no fights yet
+
+
 def tracked(mid, name, regular=False):
     return {"id": mid, "name": name, "regular": regular, "avatar_url": None}
 
@@ -236,9 +281,12 @@ class FakeWcl:
     def __init__(self):
         self.kills = {}
         self.fail = set()
+        self.infos = {}
+        self.info_calls = 0
 
     async def get_report_info(self, code):
-        return info(EVENING, end_ms=EVENING + 60 * MINUTE)
+        self.info_calls += 1
+        return self.infos.get(code) or info(EVENING, end_ms=EVENING + 60 * MINUTE)
 
     async def get_report_kill_counts(self, code):
         if code in self.fail:
@@ -281,6 +329,47 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raid_nights.get(other["id"])["status"], "closed")
         self.assertEqual(raid_nights.get(broken["id"])["status"], "open")
         self.assertTrue(raid_nights.get(broken["id"])["players_error"])
+
+    async def test_watch_tags_ends_finishes_and_reads_again(self):
+        code = "AAAAaaaa1111"
+        at = lambda minutes: raid_nights.from_ms(EVENING + minutes * MINUTE)  # noqa: E731
+        with mock.patch.multiple(config, RAID_ZONE_IDS=[1007], RAID_PREVIOUS_ZONE_IDS=[], RAID_MAIN_DAYS=["thu"],
+                                 RAID_LOG_AUTO_TAG="tag", RAID_LOG_IDLE_MINUTES=40, RAID_LOG_FINISH_WHEN_OVER=True):
+            self.wcl.infos[code] = info(EVENING, end_ms=EVENING + 60 * MINUTE)
+            await self.cog.ingest([code], seen_at=at(0))
+            night = raid_nights.find_report(code)["night_id"]
+            await self.cog.watch(at(70))  # tagged by the bot, still running
+            found = raid_nights.get(night)
+            self.assertEqual((found["kind"], found["status"], found["ended_ms"]), ("main", "open", None))
+
+            self.wcl.kills = {code: {"A": 2}}
+            await self.cog.watch(at(110))  # 50 minutes without events: over, finished
+            found = raid_nights.get(night)
+            self.assertEqual((found["status"], found["auto"]), ("processed", 1))
+            self.assertEqual(found["ended_ms"], EVENING + 60 * MINUTE)
+
+            self.wcl.infos[code] = info(EVENING, end_ms=EVENING + 150 * MINUTE)  # they went on
+            await self.cog.watch(at(160))
+            self.assertIsNone(raid_nights.get(night)["ended_ms"])
+            self.wcl.kills = {code: {"A": 4, "B": 1}}
+            await self.cog.watch(at(200))  # over again: read again
+            self.assertEqual(raid_nights.players(night), {"A": 4, "B": 1})
+
+            # a reset after the bot's tag sticks
+            other = "BBBBbbbb2222"
+            self.wcl.infos[other] = info(EVENING + 30 * 60 * MINUTE, end_ms=None)  # Friday
+            await self.cog.ingest([other], seen_at=at(1800))
+            second = raid_nights.find_report(other)["night_id"]
+            await self.cog.watch(at(1801))
+            self.assertEqual(raid_nights.get(second)["kind"], "alt")
+            raid_nights.reset(second)
+            await self.cog.watch(at(1802))
+            self.assertEqual(raid_nights.get(second)["kind"], "untagged")
+
+        with mock.patch.multiple(config, RAID_LOG_AUTO_TAG="off", RAID_LOG_IDLE_MINUTES=0):
+            calls = self.wcl.info_calls
+            await self.cog.watch(at(1803))
+            self.assertEqual(self.wcl.info_calls, calls)  # nothing to do: WarcraftLogs isn't asked
 
     async def test_picker_entries(self):
         await self.cog.ingest(["AAAAaaaa1111"], seen_at=datetime.now(timezone.utc))

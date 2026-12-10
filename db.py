@@ -528,6 +528,9 @@ _ADDED_COLUMNS = [
     ("crafting_featured", "category", "TEXT"),       # the recipe's category in Blizzard's list
     ("crafting_featured", "difficulty", "REAL"),     # 0 (easiest) .. 1 (hardest) within its category
     ("crafting_featured", "position", "INTEGER"),    # a moderator's order within the profession; NULL = by difficulty
+    ("raid_nights", "ended_ms", "INTEGER"),          # the logs' last event when the night was seen to be over
+    ("raid_nights", "ended_at", "TEXT"),             # when that was noticed
+    ("raid_nights", "auto_tagged", "INTEGER NOT NULL DEFAULT 0"),  # the bot tagged it once (never again)
 ]
 
 

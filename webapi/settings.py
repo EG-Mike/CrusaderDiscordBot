@@ -26,7 +26,9 @@ LIVE_PREFIXES = ("NOTIFY_", "NOTIFICATIONS_", "AUCTION_", "WEB_ACCESS_", "NAME_T
 LIVE_KEYS = {"GUILD_DISPLAY_NAME", "RAID_ZONE_IDS", "RAID_PREVIOUS_ZONE_IDS", "APPLICATION_WARCRAFTLOGS_ENABLED",
              "APPLICATION_REQUIRE_KNOWN_CHARACTER", "APPLICATION_FAILED_LOOKUP_LIMIT", "GUILD_TIMEZONE",
              "RAID_LOG_AUTO_SUMMARIZE_TIME", "RAID_LOG_DUPLICATE_WINDOW_MINUTES", "ATTENDANCE_WINDOW",
-             "ATTENDANCE_MIN_ATTENDED", "ATTENDANCE_MIN_KILLS_PER_LOG"}
+             "ATTENDANCE_MIN_ATTENDED", "ATTENDANCE_MIN_KILLS_PER_LOG", "RAID_MAIN_DAYS",
+             "RAID_MAIN_START_EARLIEST", "RAID_MAIN_START_LATEST", "RAID_LOG_AUTO_TAG", "RAID_LOG_IDLE_MINUTES",
+             "RAID_LOG_FINISH_WHEN_OVER", "RAID_LOG_CHECK_MINUTES"}
 
 
 def is_live(key: str) -> bool:
@@ -55,6 +57,8 @@ REQUIRED = [
 ]
 
 # Extra limits beyond "not negative": key -> (min, max).
+_CLOCK_SETTINGS = ("RAID_LOG_AUTO_SUMMARIZE_TIME", "RAID_MAIN_START_EARLIEST", "RAID_MAIN_START_LATEST")
+
 RANGES = {
     "MAX_SCREENSHOTS": (1, 9),
     "PARSE_HIGHLIGHT_THRESHOLD": (1, 100),
@@ -70,6 +74,8 @@ RANGES = {
     "ATTENDANCE_MIN_ATTENDED": (1, 50),
     "ATTENDANCE_MIN_KILLS_PER_LOG": (1, 50),
     "RAID_LOG_DUPLICATE_WINDOW_MINUTES": (1, 600),
+    "RAID_LOG_IDLE_MINUTES": (0, 600),
+    "RAID_LOG_CHECK_MINUTES": (5, 60),
 }
 
 
@@ -270,7 +276,7 @@ def validate(key: str, value, guild=None):
         raise SettingError("Use a WarcraftLogs site, e.g. forever.warcraftlogs.com")
     if key == "GUILD_TIMEZONE" and not guild_time.is_valid(typed):
         raise SettingError("Use a time zone name such as Europe/Amsterdam or America/New_York")
-    if key == "RAID_LOG_AUTO_SUMMARIZE_TIME" and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", typed):
+    if key in _CLOCK_SETTINGS and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", typed):
         raise SettingError("Use 24-hour HH:MM, e.g. 23:59")
     if isinstance(typed, int) and not isinstance(typed, bool):
         if typed < 0:

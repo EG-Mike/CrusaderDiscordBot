@@ -18,6 +18,12 @@ Tagging a closed night opens it again, so a forgotten tag can still be set
 afterwards. Only processed main nights count for attendance
 (raid_attendance.py).
 
+The bot guesses a night's tag from its raid and start time (`suggest`,
+RAID_MAIN_DAYS and the main raid window) and shows it or, with
+RAID_LOG_AUTO_TAG "tag", sets it once (`auto_tag`). A night whose logs had
+fights and got nothing new for RAID_LOG_IDLE_MINUTES is over (`is_over`,
+`mark_ended`); new fights afterwards make it run again (`clear_ended`).
+
 Plain data and rules, no Discord: cogs/raid_logs.py (the night's message
 and buttons) and webapi/raids_api.py (the Raids page) both use it. Nights
 are kept per WarcraftLogs site, so a game version's reports never mix with
@@ -32,6 +38,7 @@ from zoneinfo import ZoneInfo
 import config
 import db
 import guild_time
+import raids
 import wcl_client
 
 log = logging.getLogger("wow-apply-bot.raid_nights")
@@ -40,6 +47,9 @@ KINDS = ("untagged", "main", "alt", "other")
 TAGS = ("main", "alt", "other")
 STATUSES = ("open", "processed", "closed")
 KIND_LABELS = {"untagged": "Untagged", "main": "Main raid", "alt": "Alt raid", "other": "Other"}
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+AUTO_TAG_MODES = ("off", "suggest", "tag")
+BOT_TAGGER = "the bot"
 
 
 class RaidNightError(ValueError):
@@ -64,15 +74,20 @@ def local_date(moment: datetime) -> str:
     return moment.astimezone(guild_timezone()).strftime("%Y-%m-%d")
 
 
-def cutoff_time() -> Tuple[int, int]:
-    """RAID_LOG_AUTO_SUMMARIZE_TIME as (hour, minute); 23:59 when unreadable."""
+def clock(value, default: Tuple[int, int]) -> Tuple[int, int]:
+    """An "HH:MM" setting as (hour, minute); `default` when unreadable."""
     try:
-        hour, minute = (int(p) for p in str(config.RAID_LOG_AUTO_SUMMARIZE_TIME).split(":"))
+        hour, minute = (int(p) for p in str(value).split(":"))
         if 0 <= hour < 24 and 0 <= minute < 60:
             return hour, minute
     except (TypeError, ValueError):
         pass
-    return 23, 59
+    return default
+
+
+def cutoff_time() -> Tuple[int, int]:
+    """RAID_LOG_AUTO_SUMMARIZE_TIME as (hour, minute); 23:59 when unreadable."""
+    return clock(config.RAID_LOG_AUTO_SUMMARIZE_TIME, (23, 59))
 
 
 def cutoff_for(raid_date: str) -> datetime:
@@ -205,10 +220,90 @@ def due_for_cutoff(now: Optional[datetime] = None) -> List[dict]:
     return [n for n in open_nights() if now >= cutoff_for(n["raid_date"])]
 
 
+def watched(now: Optional[datetime] = None) -> List[dict]:
+    """Nights whose logs are worth checking for new fights: open ones and
+    ones finished automatically, until their cutoff."""
+    now = now or datetime.now(timezone.utc)
+    rows = db.query("SELECT * FROM raid_nights WHERE site = ? AND (status = 'open' OR (status = 'processed' "
+                    "AND auto = 1)) ORDER BY raid_date, id", (_site(),))
+    nights = [_with_reports(r) for r in rows]
+    return [n for n in nights if n["reports"] and now < cutoff_for(n["raid_date"])]
+
+
 def label(night: dict) -> str:
     """"Karazhan, Wed 10 Dec" style, for messages and pickers."""
     day = datetime.strptime(night["raid_date"], "%Y-%m-%d")
     return f"{night.get('zone_name') or 'Unknown raid'}, {day.strftime('%a %d %b')}"
+
+
+# --- what the logs say: the raid's start, its last fight, a tag guess ----------
+
+def first_start(night: dict) -> Optional[datetime]:
+    starts = [r["start_ms"] for r in night["reports"] if r["start_ms"]]
+    return from_ms(min(starts)) if starts else None
+
+
+def last_activity_ms(night: dict) -> Optional[int]:
+    """The last event in any of the night's logs (WarcraftLogs' report
+    end, which moves on while a log is live)."""
+    ends = [r["end_ms"] for r in night["reports"] if r["end_ms"]]
+    return max(ends) if ends else None
+
+
+def is_over(night: dict, now: datetime, idle_minutes: int) -> bool:
+    """The night's logs had fights (WarcraftLogs knows the raid) and nothing
+    new happened for `idle_minutes`. A logger left running keeps the end
+    moving, so this can stay False until the cutoff."""
+    last = last_activity_ms(night)
+    if idle_minutes <= 0 or not night.get("zone_id") or not last:
+        return False
+    return now - from_ms(last) >= timedelta(minutes=idle_minutes)
+
+
+def auto_tag_mode() -> str:
+    mode = str(config.RAID_LOG_AUTO_TAG or "off")
+    return mode if mode in AUTO_TAG_MODES else "off"
+
+
+def main_days() -> List[str]:
+    return [d for d in (str(v).lower() for v in config.RAID_MAIN_DAYS or []) if d in WEEKDAYS]
+
+
+def main_window_times() -> Tuple[Tuple[int, int], Tuple[int, int]]:
+    return clock(config.RAID_MAIN_START_EARLIEST, (19, 0)), clock(config.RAID_MAIN_START_LATEST, (21, 30))
+
+
+def suggest(night: dict) -> Tuple[Optional[str], str]:
+    """(kind or None, why) from the raid and when it started:
+
+      a previous raid (RAID_PREVIOUS_ZONE_IDS)          alt
+      a raid that doesn't count                         other
+      a current raid (RAID_ZONE_IDS) on a main raid
+      day, its first log started in the main window     main
+      a current raid at another time                    alt
+
+    No guess until WarcraftLogs knows the raid (the first boss fight), and
+    none between main and alt while no main raid days are set."""
+    zone_id = night.get("zone_id")
+    if not zone_id:
+        return None, "Waiting for the first boss fight to know the raid."
+    name = night.get("zone_name") or "This raid"
+    if zone_id in {t["zone_id"] for t in raids.previous()}:
+        return "alt", f"{name} is a previous raid."
+    if zone_id not in {t["zone_id"] for t in raids.current()}:
+        return "other", f"{name} isn't one of the raids that count."
+    days = main_days()
+    if not days:
+        return None, "Set the main raid days (Settings, Features, Raid logs) to get a suggestion."
+    start = first_start(night)
+    if start is None:
+        return None, "The start of the raid isn't known yet."
+    local = start.astimezone(guild_timezone())
+    earliest, latest = main_window_times()
+    when = local.strftime("%a %H:%M")
+    if WEEKDAYS[local.weekday()] in days and earliest <= (local.hour, local.minute) <= latest:
+        return "main", f"Started {when}, a main raid time."
+    return "alt", f"Started {when}, outside the main raid times."
 
 
 # --- grouping reports into nights -------------------------------------------
@@ -399,6 +494,35 @@ def reset(night_id: int) -> dict:
                "WHERE id = ?", (now_iso(), night["id"]))
     changed(night["id"])
     return require(night["id"])
+
+
+def auto_tag(night_id: int, kind: str) -> bool:
+    """Tags an untagged open night with the bot's guess, once ever: after a
+    reset or a moderator's tag the bot leaves it alone. True when tagged."""
+    if kind not in TAGS:
+        return False
+    cursor = db.execute("UPDATE raid_nights SET kind = ?, tagged_by = ?, tagged_at = ?, auto_tagged = 1, "
+                        "updated_at = ? WHERE id = ? AND kind = 'untagged' AND status = 'open' AND auto_tagged = 0",
+                        (kind, BOT_TAGGER, now_iso(), now_iso(), int(night_id)))
+    if cursor.rowcount:
+        changed(night_id)
+    return bool(cursor.rowcount)
+
+
+def mark_ended(night_id: int, last_ms: int) -> dict:
+    """The night looks over: its logs' last event was `last_ms`."""
+    db.execute("UPDATE raid_nights SET ended_ms = ?, ended_at = ?, updated_at = ? WHERE id = ?",
+               (int(last_ms), now_iso(), now_iso(), int(night_id)))
+    changed(night_id)
+    return require(night_id)
+
+
+def clear_ended(night_id: int) -> dict:
+    """New fights after the night looked over: it's running again."""
+    db.execute("UPDATE raid_nights SET ended_ms = NULL, ended_at = NULL, updated_at = ? WHERE id = ?",
+               (now_iso(), int(night_id)))
+    changed(night_id)
+    return require(night_id)
 
 
 def store_players(night_id: int, kill_counts: Dict[str, int], *, primary_code: Optional[str],

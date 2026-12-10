@@ -723,6 +723,30 @@ RAID_LOG_AUTO_SUMMARIZE_TIME = "23:59"
 # logging) go on one raid night.
 RAID_LOG_DUPLICATE_WINDOW_MINUTES = 20
 
+# When the main raids are: weekdays ("mon".."sun") and the window their
+# first log starts in ("HH:MM", GUILD_TIMEZONE). A night of a current raid
+# (RAID_ZONE_IDS) on such a day and time is suggested as Main raid, one at
+# another time as Alt raid; a previous raid (RAID_PREVIOUS_ZONE_IDS) as Alt
+# raid, any other zone as Other. No days: no Main/Alt suggestion.
+RAID_MAIN_DAYS = []
+RAID_MAIN_START_EARLIEST = "19:00"
+RAID_MAIN_START_LATEST = "21:30"
+
+# What happens with the suggestion: "off", "suggest" (shown, the organizer
+# clicks) or "tag" (an untagged night is tagged once; a reset sticks).
+RAID_LOG_AUTO_TAG = "suggest"
+
+# A night whose logs had boss fights and got no new events for this many
+# minutes is over (0: only the daily cutoff ends nights). A logger left
+# running keeps a report's end moving, so the cutoff stays the fallback.
+RAID_LOG_IDLE_MINUTES = 40
+# Finish main and alt nights as soon as they're over, instead of at the
+# cutoff. A night finished this way that gets new fights before the cutoff
+# is read again once it's over again.
+RAID_LOG_FINISH_WHEN_OVER = True
+# How often open nights' logs are checked (1 WarcraftLogs point per log).
+RAID_LOG_CHECK_MINUTES = 10
+
 ATTENDANCE_WINDOW = 5             # how many of the most recent finished main raids count
 ATTENDANCE_MIN_ATTENDED = 3       # out of ATTENDANCE_WINDOW, needed to become or stay Regular
 ATTENDANCE_MIN_KILLS_PER_LOG = 1  # boss kills in one raid that count as attending it

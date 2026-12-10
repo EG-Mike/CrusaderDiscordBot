@@ -1001,6 +1001,14 @@ export interface RaidNight {
   primary_code: string | null;
   /** When it's finished (main, alt) or closed (the rest) on its own. */
   cutoff_at: string;
+  /** Tagged by the bot's guess (it tags nights itself when set to). */
+  tagged_by_bot: boolean;
+  /** The bot's guess of an open night's tag, while suggestions are on. */
+  suggestion: { kind: Exclude<RaidKind, "untagged"> | null; reason: string } | null;
+  /** The last event in any of its logs. */
+  last_activity: string | null;
+  /** Set when it looked over: no new events since this time. */
+  ended_at: string | null;
   message_url: string | null;
   reports: RaidReport[];
 }
@@ -1011,6 +1019,11 @@ export interface RaidList {
   site: string;
   cutoff: string;
   timezone: string;
+  auto_tag: "off" | "suggest" | "tag";
+  main_days: string[];
+  /** 0: raids only end at the cutoff. */
+  idle_minutes: number;
+  finish_when_over: boolean;
   wcl_ready: boolean;
   source_channel: boolean;
   repost_channel: boolean;
