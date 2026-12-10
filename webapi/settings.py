@@ -22,7 +22,8 @@ from webapi import settings_catalog as catalog
 # Settings read at the moment they're used (not cached at startup), so a
 # saved value is applied to the running bot straight away - no restart.
 LIVE_PREFIXES = ("NOTIFY_", "NOTIFICATIONS_", "AUCTION_", "WEB_ACCESS_", "NAME_TAG_", "WARCRAFTLOGS_")
-LIVE_KEYS = {"GUILD_DISPLAY_NAME", "RAID_ZONE_IDS", "RAID_PREVIOUS_ZONE_IDS", "APPLICATION_WARCRAFTLOGS_ENABLED"}
+LIVE_KEYS = {"GUILD_DISPLAY_NAME", "RAID_ZONE_IDS", "RAID_PREVIOUS_ZONE_IDS", "APPLICATION_WARCRAFTLOGS_ENABLED",
+             "APPLICATION_REQUIRE_KNOWN_CHARACTER", "APPLICATION_FAILED_LOOKUP_LIMIT"}
 
 
 def is_live(key: str) -> bool:

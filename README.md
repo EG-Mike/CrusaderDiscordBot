@@ -17,8 +17,13 @@ moderator-driven announcement system.
    API: class, level, guild, ruleset, talents, statistics, professions and
    every equipped item with item level, enchants, gems and set (as of the
    character's last logout).
-   - **Not found?** (below level 10, never logged out, or a typo) They can
-     re-enter the name, or continue anyway and pick their class by hand.
+   - **Not found?** (below level 10, never logged out, or a typo) They
+     re-enter the name. Only characters Blizzard knows can apply: one with
+     a profile, or a member of your guild's roster whose profile is hidden
+     (the card then says it came from the roster; Refresh fills in the gear
+     once they've logged out). Settings, Applications can allow unknown
+     characters again (they then pick their class by hand). After a few
+     names that aren't found, the person has to wait 15 minutes.
 3. **Right there in the apply channel**, in a message only they can see
    (no DMs): the main spec is pre-selected from where their talent points
    are, with a matching role; they confirm or change both and can pick an

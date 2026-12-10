@@ -73,6 +73,7 @@ NO_OFFSPEC = "__none__"
 
 DIALOG_TIMEOUT = 840       # the in-channel dialog; Discord lets the bot edit it for 15 minutes
 NOT_FOUND_TIMEOUT = 180    # waiting for the retry-name/continue-anyway choice
+FAILED_LOOKUP_WINDOW = 900  # seconds: APPLICATION_FAILED_LOOKUP_LIMIT names not found within this, then a pause
 NOTE_LIMIT = 1000          # characters in the applicant's note
 
 AMSTERDAM_TZ = ZoneInfo("Europe/Amsterdam")
@@ -364,12 +365,14 @@ class StartApplicationView(discord.ui.View):
 
 
 class NotFoundView(discord.ui.View):
-    """Shown when a character isn't found on Blizzard - lets the applicant either
-    correct a typo or confirm the name is right and continue with a
-    manual-review application."""
+    """Shown when a character isn't found on Blizzard - lets the applicant
+    correct a typo, or (only when unknown characters may apply) confirm the
+    name is right and continue with a manual-review application."""
 
-    def __init__(self, cog: "ApplyCog", user_id, character_name):
+    def __init__(self, cog: "ApplyCog", user_id, character_name, *, allow_continue: bool = True):
         super().__init__(timeout=NOT_FOUND_TIMEOUT)
+        if not allow_continue:
+            self.remove_item(self.proceed)
         self.cog = cog
         self.user_id = user_id
         self.character_name = character_name
@@ -464,6 +467,7 @@ class ApplyCog(commands.Cog):
         self.start_view = StartApplicationView(self)
         self._locks: Dict[int, asyncio.Lock] = {}
         self._screenshot_cache: Dict[str, Tuple[str, int]] = {}  # original link -> (fresh link, expires)
+        self._failed_lookups: Dict[int, List[float]] = {}  # user id -> when their names weren't found
 
     async def cog_load(self):
         # Registers the persistent buttons so they keep working across bot
@@ -1006,13 +1010,29 @@ class ApplyCog(commands.Cog):
                 "Sorry, applications can't be submitted right now (the review channel isn't set up). Please let a "
                 "moderator know.", ephemeral=True)
             return
+        wait = self.lookup_pause(interaction.user.id)
+        if wait:
+            await interaction.followup.send(
+                f"Too many names couldn't be found. Please try again in {max(1, wait // 60)} minute(s), or ask a "
+                "moderator for help.", ephemeral=True)
+            return
         if getattr(self.bot, "blizzard", None) is None:
+            if config.APPLICATION_REQUIRE_KNOWN_CHARACTER:
+                log.error("Can't check applicants' characters: the Blizzard API keys aren't set up")
+                await interaction.followup.send(
+                    "Sorry, applications can't be checked right now. Please let a moderator know.", ephemeral=True)
+                return
             await self._handle_not_found(interaction, character)
             return
         class_names, _ = await self._reference()
         try:
             summary = await gear.fetch(self.bot, wow_api.slug(character), class_names)
         except gear.GearError:
+            from_roster = await asyncio.to_thread(self._roster_character, wow_api.slug(character), class_names)
+            if from_roster:
+                await self._choose_specs(interaction, from_roster)
+                return
+            self._note_failed_lookup(interaction.user.id)
             await self._handle_not_found(interaction, character)
             return
         except wow_api.WowApiError:
@@ -1032,16 +1052,45 @@ class ApplyCog(commands.Cog):
         }
         await self._choose_specs(interaction, char_data)
 
+    def lookup_pause(self, user_id: int) -> int:
+        """Seconds this person has to wait before trying another name (0: none),
+        after APPLICATION_FAILED_LOOKUP_LIMIT names that weren't found."""
+        limit = int(config.APPLICATION_FAILED_LOOKUP_LIMIT or 0)
+        now = time.time()
+        recent = [t for t in self._failed_lookups.get(user_id, []) if now - t < FAILED_LOOKUP_WINDOW]
+        self._failed_lookups[user_id] = recent
+        if not limit or len(recent) < limit:
+            return 0
+        return int(FAILED_LOOKUP_WINDOW - (now - recent[0]))
+
+    def _note_failed_lookup(self, user_id: int):
+        self._failed_lookups.setdefault(user_id, []).append(time.time())
+
+    def _roster_character(self, character_slug: str, class_names: Dict[int, str]) -> Optional[dict]:
+        """A character of the guild (Blizzard's guild roster, synced by the
+        roster) whose profile Blizzard doesn't show, e.g. a hidden profile:
+        it exists, so it may apply, with what the roster knows."""
+        if self.bot.get_cog("RosterCog") is None:
+            return None
+        c = roster.get(character_slug)
+        class_name = class_names.get(c["class_id"]) if c else None
+        if not c or not c["guild_slug"] or not class_name:
+            return None
+        full_name = " ".join(filter(None, [c["name"], c.get("surname")]))
+        guild = config.GUILD_ROSTER_GUILD if wow_api.slug(config.GUILD_ROSTER_GUILD or "") == c["guild_slug"] else None
+        return {"name": full_name, "slug": c["slug"], "class_name": class_name, "level": c["level"],
+                "guild_name": guild or c["guild_slug"], "profile_url": self._profile_url(c["slug"]), "gear": None,
+                "source": "roster"}
+
     async def _handle_not_found(self, interaction: discord.Interaction, character: str):
-        view = NotFoundView(self, interaction.user.id, character)
-        await interaction.followup.send(
-            f"I couldn't find **{character}** on Blizzard. Check the spelling: your character's name and "
-            f"surname, e.g. Eggmike Thewhite. Characters can be found from level {roster.PROFILE_MIN_LEVEL}, "
-            "after logging out once. If the name is right, you can continue anyway and a reviewer will check "
-            "your character by hand.",
-            view=view,
-            ephemeral=True,
-        )
+        allow = not config.APPLICATION_REQUIRE_KNOWN_CHARACTER
+        view = NotFoundView(self, interaction.user.id, character, allow_continue=allow)
+        text = (f"I couldn't find **{character}** on Blizzard. Check the spelling: your character's name and "
+                f"surname, e.g. Eggmike Thewhite. Characters can be found from level {roster.PROFILE_MIN_LEVEL}, "
+                "after logging out once. ")
+        text += ("If the name is right, you can continue anyway and a reviewer will check your character by hand."
+                 if allow else "If the name is right, log out of the game once and try again in a few minutes.")
+        await interaction.followup.send(text, view=view, ephemeral=True)
         try:
             await asyncio.wait_for(view.resolved.wait(), timeout=NOT_FOUND_TIMEOUT + 10)
         except asyncio.TimeoutError:
@@ -1179,7 +1228,9 @@ class ApplyCog(commands.Cog):
             "decision": None,
             "class_block": self._build_class_block(interaction.guild, char_data["class_name"], choice["spec"],
                                                    choice["role"], char_data.get("level"),
-                                                   char_data.get("guild_name"), offspec),
+                                                   char_data.get("guild_name"), offspec)
+            + ("\n-# Found on the guild roster: Blizzard shows no profile for this character yet. Press "
+               "Refresh once they've logged out." if char_data.get("source") == "roster" else ""),
             "parses": parses,
             "profile_url": char_data.get("profile_url"),
             "screenshot_files": [f.filename for f in files],

@@ -679,6 +679,17 @@ GEARCHECK_PROFILE_URL = ""
 # WarcraftLogs request per character, cached (WARCRAFTLOGS_CACHE_HOURS).
 APPLICATION_WARCRAFTLOGS_ENABLED = True
 
+# Only characters Blizzard knows can apply: a public profile, or a place on
+# the guild's Blizzard roster (a guild member whose profile is hidden).
+# False: an applicant whose character isn't found can still continue and
+# pick a class by hand (the older behaviour).
+APPLICATION_REQUIRE_KNOWN_CHARACTER = True
+
+# Names that couldn't be found, per person, before they have to wait
+# (FAILED_LOOKUP_WINDOW in cogs/apply.py, 15 minutes). Against typing random
+# names over and over. 0: no limit.
+APPLICATION_FAILED_LOOKUP_LIMIT = 5
+
 # Heading of the statistics section on the application card (which
 # statistics: the dashboard's Applications, Card statistics). Empty: no
 # heading.

@@ -238,6 +238,14 @@ CATALOG: Dict[str, Entry] = {
         "applications", "Include WarcraftLogs parses",
         "Adds the applicant's parses in the raids that count (Raid tiers) to the application card and "
         "/lookup: healing for healers, damage for everyone else."),
+    "APPLICATION_REQUIRE_KNOWN_CHARACTER": Entry(
+        "applications", "Only characters Blizzard knows",
+        "An applicant's character must be found on Blizzard: by its profile, or on your guild's roster when its "
+        "profile is hidden. Off: a character that isn't found can still apply, with its class picked by hand."),
+    "APPLICATION_FAILED_LOOKUP_LIMIT": Entry(
+        "applications", "Names not found before a pause",
+        "How many names that can't be found one person may try before waiting 15 minutes. Stops someone from "
+        "trying names over and over. 0: no limit.", advanced=True),
     "OXM_REGISTER_COMMAND_ID": Entry(
         "applications", "OXM.gg /register command ID",
         "Turns /register in the approval message into a clickable command. Only change it if OXM.gg changes it.",

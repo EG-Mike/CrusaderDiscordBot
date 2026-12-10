@@ -135,7 +135,10 @@ version or raid tier is a configuration change.
   note and screenshots (file upload). Screenshots are re-attached to the
   review card (`screenshot_files`), since form uploads expire; a card's own
   files appear only in its gallery (`card_media_urls`), not in
-  `message.attachments`. Item names link
+  `message.attachments`. Only characters Blizzard knows can apply
+  (`APPLICATION_REQUIRE_KNOWN_CHARACTER`): a public profile, or the guild
+  roster's entry when the profile is hidden (`_roster_character`); failed
+  names per person are limited (`APPLICATION_FAILED_LOOKUP_LIMIT`). Item names link
   to `ITEM_LINK_URL` (Wowhead's Forever pages by default). Approval links
   the character on the roster, or leaves a pending link
   (`roster.remember_link`) when Blizzard doesn't know it yet.
