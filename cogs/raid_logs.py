@@ -100,7 +100,9 @@ import discord
 from discord.ext import commands, tasks
 
 import config
+import raids
 from cogs.raid_summary import RaidSummaryOptionsView
+from wcl_client import report_url
 from permissions import member_is_moderator
 
 log = logging.getLogger("wow-apply-bot.raidlogs")
@@ -353,73 +355,34 @@ class RaidLogsCog(commands.Cog):
     # --- rendering ----------------------------------------------------------
 
     async def _tier_guess(self, report_code: str, description: str):
-        """Best-effort match against the two tiers this bot actually
-        tracks (config.CURRENT_TIER/PREVIOUS_TIER) - used only to
-        pre-select (never silently trust) RaidSummaryOptionsView's tier
-        dropdown; the moderator still always has to confirm/pick before
-        Continue unlocks (RaidSummaryOptionsView._ready() also requires a
-        clear_status pick, which is never guessed).
+        """The counted raid (raids.py) this log is for, to pre-select (never
+        silently trust) RaidSummaryOptionsView's raid dropdown; the moderator
+        still confirms before Continue unlocks.
 
-        Primary signal: the report's own WCL zone ID
-        (summary["zone"]["id"] from get_report_summary) against each
-        tier's config zone_id - an exact identifier, not a guess, and the
-        same one this bot already uses everywhere else to know which
-        bosses belong to which tier (config.CURRENT_TIER/PREVIOUS_TIER).
-        "BT/Hyjal" bundles two real WoW instances (Black Temple + Mount
-        Hyjal) under one WCL zone_id, so this correctly recognizes either
-        half of that tier as one match - see config/deployment.py's TIER_SUB_INSTANCES
-        comment.
-
-        Falls back to a fuzzy match of the log's own zone DESCRIPTION text
-        only if the WCL fetch fails or the report has no report_code yet -
-        kept from before this method used zone_id, but rarely fires in
-        practice on its own: WCL's auto-generated description usually
-        names just ONE of BT/Hyjal's two real sub-instances ("Black
-        Temple" or "Mount Hyjal"), which this text check alone would MISS
-        (it requires both "bt" AND "hyjal" together, or the literal
-        combined tier name) - this was the actual cause of the tier
-        dropdown almost never coming pre-filled before the zone_id check
-        above was added.
-
-        Never guesses at a tier this bot has no zone_id for (e.g. older
-        content like Karazhan) - that data has to come from a live WCL
-        zone/encounter-ID lookup (e.g. /raidsummary-refresh-report's
-        diagnostic breakdown against a real report), not be invented
-        here, so those simply aren't offered as options at all right
-        now, same as plain /raidsummary already behaves.
-        """
+        By the report's WarcraftLogs zone (get_report_zone: one cheap request,
+        not the whole report, which is usually still live at this point), else
+        by a raid's name in the log's description, else None."""
         if report_code:
             try:
-                summary = await self.bot.wcl.get_report_summary(report_code)
+                zone = await self.bot.wcl.get_report_zone(report_code)
             except Exception:
-                log.warning(
-                    "Couldn't fetch WCL report %s to guess its tier by zone ID - "
-                    "falling back to a text match against its description",
-                    report_code, exc_info=True,
-                )
+                log.warning("Couldn't read the raid of WarcraftLogs report %s; guessing from its description",
+                            report_code, exc_info=True)
             else:
-                zone_id = (summary.get("zone") or {}).get("id")
-                if zone_id is not None:
-                    for tier in (config.CURRENT_TIER, config.PREVIOUS_TIER):
-                        if zone_id == tier.get("zone_id"):
-                            return tier["name"]
-
+                tier = raids.for_zone((zone or {}).get("id"))
+                if tier:
+                    return tier["name"]
         return self._tier_guess_from_description(description)
 
-    def _tier_guess_from_description(self, description: str):
-        """Fallback for _tier_guess above when a live zone_id lookup isn't
-        available - see that method's docstring for why this text match
-        alone is unreliable."""
-        if not description:
+    @staticmethod
+    def _tier_guess_from_description(description: str):
+        """A counted raid whose name is in the log's description, else None."""
+        lowered = (description or "").lower()
+        if not lowered:
             return None
-        lowered = description.lower()
-        for tier in (config.CURRENT_TIER, config.PREVIOUS_TIER):
-            name = tier["name"]
-            if name.lower() in lowered:
-                return name
-            parts = [p for p in re.split(r"[/+&, ]+", name.lower()) if p]
-            if parts and all(p in lowered for p in parts):
-                return name
+        for tier in raids.all_tiers():
+            if tier["name"].lower() in lowered:
+                return tier["name"]
         return None
 
     def _render_embed(self, entry: dict) -> discord.Embed:
@@ -428,7 +391,7 @@ class RaidLogsCog(commands.Cog):
             title=f"🪵 {entry.get('reporter') or 'Someone'} started a raid log",
             description=(
                 f"**{entry.get('description') or 'Unknown zone'}**\n"
-                f"📜 [View on Warcraft Logs](https://fresh.warcraftlogs.com/reports/{entry['report_code']})\n"
+                f"📜 [View on Warcraft Logs]({report_url(entry['report_code'])})\n"
                 f"🕐 Started {started_local.strftime('%b %d, %H:%M')}"
             ),
             color=discord.Color.blurple(),

@@ -156,6 +156,54 @@ answered with level 15 and the guild. To re-check:
 python scripts/probe_blizzard_api.py --region eu --character "Eggmike Thewhite"
 ```
 
+## Raids (December 2026)
+
+Checked after the first raids opened (Hyjal Summit, Barrow Deeps, Onyxia):
+
+- `/profile/wow/character/{slug}/encounters/raids` answers 200 but lists no
+  raids, for every character tried, including ones WarcraftLogs shows
+  killing bosses. No progress from here yet.
+- The achievement statistics (`.../achievements/statistics`, "Dungeons &
+  Raids" > "Boss Kills") count kills as "<Boss> kills (<Instance>)" plus
+  "Total 10/40-player raids entered". Onyxia kills were there; the first
+  Hyjal Summit kills weren't yet, days after WarcraftLogs logged them.
+  These are what the card's "Boss kills (Blizzard)" section shows (Card
+  statistics page): reliable counts once Blizzard records them, but no
+  parses.
+
+So parses come from WarcraftLogs; kill counts come from Blizzard once it has
+them.
+
+## WarcraftLogs for WoW Forever
+
+WoW Forever logs live on **forever.warcraftlogs.com** (setting: Settings,
+WarcraftLogs, "Site"), with its own API at `/api/v2/client` and the shared
+token at `www.warcraftlogs.com/oauth/token`.
+
+- **Opt-in**: an API client must be opted in to the new rate limits on
+  forever.warcraftlogs.com, or every request answers 401.
+- **Points**: 1000 per hour per client (shared by every bot using the same
+  keys). Aliasing several fields into one request saves round trips, not
+  points: each `zoneRankings` or `playerDetails` field costs its own. The
+  bot asks for a character's rankings in every counted raid in one request
+  (about 5 points), caches it (`wcl_characters`, Settings, WarcraftLogs,
+  "Keep parses for"), and stops asking while fewer than the reserve points
+  are left. A raid summary costs about 25-30 points.
+- **Servers are rulesets**: server slug `pvp` ("PvP"), region `EU`.
+  Characters are "First Surname" (`/character/eu/pvp/First%20Surname`).
+- **Zones** (`worldData.zones`): 3001 Onyxia (1 boss, 40 players), 3002
+  Hyjal Summit (13 bosses, 3337-3349, 20 players), 3003 Barrow Deeps (8
+  bosses, 3483-3491, 10 players). 3005/3006 are copies for Chinese logs
+  (bosses 53xxx), 3500-3503 "Complete Raid" speed zones, 3000 dungeons.
+  The bot reads the list once a day (`wcl_zones`); the raids that count are
+  a setting (Raid tiers).
+- **Rankings**: `zoneRankings` ranks by damage unless `metric: hps` is
+  given, so healers are asked for healing.
+- **Guilds**: `guildData.guild(id:)`; the guild's zone ranks are
+  `progress(size)` / `speed(size)` with world, region and server ranks
+  (null until the guild has ranked logs). Most uploads so far have no
+  guild set.
+
 ## What the bot does with it
 
 - `wow_api.py` reads reference data (classes, specs, races, professions,

@@ -10,17 +10,19 @@ and the dashboard flags any difference as "pending restart".
 
 import os
 import re
+from typing import Optional
 
 import config
 import config.deployment as deployment
 import db
+import wcl_client
 from config import overrides
 from webapi import settings_catalog as catalog
 
 # Settings read at the moment they're used (not cached at startup), so a
 # saved value is applied to the running bot straight away - no restart.
-LIVE_PREFIXES = ("NOTIFY_", "NOTIFICATIONS_", "AUCTION_", "WEB_ACCESS_", "NAME_TAG_")
-LIVE_KEYS = {"GUILD_DISPLAY_NAME"}
+LIVE_PREFIXES = ("NOTIFY_", "NOTIFICATIONS_", "AUCTION_", "WEB_ACCESS_", "NAME_TAG_", "WARCRAFTLOGS_")
+LIVE_KEYS = {"GUILD_DISPLAY_NAME", "RAID_ZONE_IDS", "RAID_PREVIOUS_ZONE_IDS", "APPLICATION_WARCRAFTLOGS_ENABLED"}
 
 
 def is_live(key: str) -> bool:
@@ -42,7 +44,7 @@ REQUIRED = [
     ("MOD_ROLE_ID", None, "Moderator role (who can use mod commands and this dashboard)"),
     ("REVIEW_CHANNEL_ID", None, "Application review channel"),
     ("FRESH_ROLE_ID", None, "Role given to approved applicants"),
-    ("SERVER_SLUG", None, "WarcraftLogs realm"),
+    ("WARCRAFTLOGS_GUILD_ID", None, "WarcraftLogs guild"),
     ("ANNOUNCEMENT_SANDBOX_CHANNEL_ID", "FEATURE_ANNOUNCEMENTS_ENABLED", "Announcement drafts channel"),
     ("ATTENDANCE_CHANNEL_ID", "FEATURE_ATTENDANCE_ENABLED", "Attendance channel"),
     ("RAID_SUMMARY_FORUM_CHANNEL_ID", "FEATURE_RAID_SUMMARY_ENABLED", "Raid summary forum"),
@@ -67,6 +69,12 @@ def _entry(key: str) -> catalog.Entry:
     """The catalog entry; a setting missing from it (a new one) still shows,
     under Advanced, so nothing silently disappears."""
     return catalog.CATALOG.get(key) or catalog.Entry("other", key.replace("_", " ").capitalize(), advanced=True)
+
+
+def choices(key: str) -> Optional[list]:
+    """The setting's [(value, label)] options, reading runtime ones (a function) now."""
+    found = _entry(key).choices
+    return found() if callable(found) else found
 
 
 def feature_labels() -> dict:
@@ -154,7 +162,7 @@ def describe(key: str, saved=None) -> dict:
         "label": entry.label,
         "group": entry.group,
         "kind": _kind_for(key, file_default),
-        "options": [{"value": v, "label": label} for v, label in entry.choices] if entry.choices else None,
+        "options": [{"value": v, "label": label} for v, label in choices(key) or []] if entry.choices else None,
         "help": entry.help,
         "advanced": entry.advanced,
         "widget": entry.widget,
@@ -241,15 +249,17 @@ def validate(key: str, value, guild=None):
     except overrides.CoercionError as exc:
         raise SettingError(str(exc)) from None
 
-    choices = _entry(key).choices
-    allowed = [v for v, _ in choices or []]
+    options = choices(key)
+    allowed = [v for v, _ in options or []]
     if _entry(key).widget == "choice_list":
         if not typed and template:  # a list whose default is empty may be empty too
             raise SettingError(f"{label}: pick at least one")
         if any(v not in allowed for v in typed) or len(set(typed)) != len(typed):
             raise SettingError(f"{label}: pick from the options, each once")
-    elif choices and typed not in allowed:
+    elif options and typed not in allowed:
         raise SettingError(f"{label}: pick one of the options")
+    if key == "WARCRAFTLOGS_SITE" and not wcl_client.is_valid_site(typed):
+        raise SettingError("Use a WarcraftLogs site, e.g. forever.warcraftlogs.com")
     if key == "RAID_LOG_AUTO_SUMMARIZE_TIME" and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", typed):
         raise SettingError("Use 24-hour HH:MM, e.g. 23:59")
     if isinstance(typed, int) and not isinstance(typed, bool):

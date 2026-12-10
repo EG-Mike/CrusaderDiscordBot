@@ -15,10 +15,14 @@ this), either shown or hidden with a reason.
              "role_map" (fixed names -> a role each), "role_set" (pick roles),
              "choice_list" (an ordered pick from `choices`)
   unit       shown after a number field ("minutes", "days", ...)
-  choices    [(value, label)] for a dropdown (or a choice_list's options)
+  choices    [(value, label)] for a dropdown (or a choice_list's options),
+             or a function returning them, for options read at runtime
+             (e.g. the raids WarcraftLogs lists)
 """
 
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple, Union
+
+import raids
 
 # (id, label) in the order of the Settings page's navigation.
 SECTIONS: List[Tuple[str, str]] = [
@@ -49,7 +53,8 @@ GROUPS: List[Tuple[str, str, str, str]] = [
     ("attendance", "features", "Attendance", "Raid attendance and who qualifies for the Regular role."),
     ("raid_logs", "features", "Raid logs", "Reposting and tagging new WarcraftLogs reports."),
     ("raid_summary", "features", "Raid summaries", "The raid recap posted after each raid."),
-    ("raid_tiers", "features", "Raid tiers", "Which raids count as the current and previous tier."),
+    ("raid_tiers", "features", "Raid tiers", "Which raids count: for parses on applications, raid summaries and "
+                                             "attendance. The list comes from WarcraftLogs."),
     ("polls", "features", "Polls", "Defaults for new polls."),
     ("roster", "features", "Guild roster", "Characters linked to Discord members."),
     ("leveling", "features", "Leveling", "The leveling leaderboard and milestone announcements."),
@@ -62,7 +67,8 @@ GROUPS: List[Tuple[str, str, str, str]] = [
     ("notifications", "features", "Notifications", "Alerts the bot posts for moderators. Changes apply immediately."),
     ("api_keys", "general", "API keys", "Keys for Blizzard and WarcraftLogs. Stored encrypted and never shown again."),
     ("blizzard", "general", "Blizzard", "Which game Blizzard's API is asked about."),
-    ("warcraftlogs", "general", "WarcraftLogs", "How your guild and realm are named on WarcraftLogs."),
+    ("warcraftlogs", "general", "WarcraftLogs", "Which WarcraftLogs site and guild the bot reads, and how it saves "
+                                                "WarcraftLogs' hourly limit. Changes apply immediately."),
     ("icons", "general", "Item & spell icons", "Where the icons for emoji come from."),
     ("logging", "system", "System log", "Bot starts, stops and updates, and the console messages kept with them."),
     ("audit", "system", "Audit log", "The history of who did what with the bot."),
@@ -77,7 +83,7 @@ class Entry(NamedTuple):
     advanced: bool = False
     widget: Optional[str] = None
     unit: Optional[str] = None
-    choices: Optional[List[tuple]] = None
+    choices: Optional[Union[List[tuple], Callable[[], List[tuple]]]] = None
 
 
 HIDDEN: Dict[str, str] = {
@@ -230,12 +236,8 @@ CATALOG: Dict[str, Entry] = {
         "Applications, Card statistics. Empty: no heading."),
     "APPLICATION_WARCRAFTLOGS_ENABLED": Entry(
         "applications", "Include WarcraftLogs parses",
-        "Adds per-boss parses for the current and previous tier (Raid tiers) to applications. Turn on once "
-        "WarcraftLogs covers the game version you play."),
-    "NEW_TIER_LOG_THRESHOLD": Entry(
-        "applications", "Show previous tier below",
-        "With WarcraftLogs parses: if an applicant has fewer full clears of the current tier than this, their "
-        "previous-tier results are shown too.", unit="clears", advanced=True),
+        "Adds the applicant's parses in the raids that count (Raid tiers) to the application card and "
+        "/lookup: healing for healers, damage for everyone else."),
     "OXM_REGISTER_COMMAND_ID": Entry(
         "applications", "OXM.gg /register command ID",
         "Turns /register in the approval message into a clickable command. Only change it if OXM.gg changes it.",
@@ -285,6 +287,10 @@ CATALOG: Dict[str, Entry] = {
         "in the forum first."),
     "PARSE_HIGHLIGHT_THRESHOLD": Entry("raid_summary", "Highlight parses from",
                                        "Parses at or above this are named in the summary.", unit="percentile"),
+    "RAID_SUMMARY_ANALYSIS_URL": Entry(
+        "raid_summary", "Analysis link",
+        "An extra link under the log link, e.g. to an analysis site that covers your game. {report} is filled in "
+        "with the report's code. Empty: no extra link.", advanced=True),
     "TRACKED_DEBUFFS": Entry("raid_summary", "Tracked debuffs", "Debuff uptimes shown in the summary, by name.",
                              widget="text_list"),
     "TRACKED_BUFFS": Entry("raid_summary", "Tracked buffs", "Buff uptimes shown in the summary, by name.",
@@ -294,10 +300,12 @@ CATALOG: Dict[str, Entry] = {
                                          widget="text_list"),
     "CLEAR_STATUS_TAG_NAMES": Entry("raid_summary", "Clear-status forum tags",
                                     "Names of the forum tags for a full clear and for progress.", advanced=True),
-    "TIER_TAG_IDS": Entry("raid_summary", "Tier forum tags", "Forum tag ID per raid tier.", advanced=True),
+    "TIER_TAG_IDS": Entry("raid_summary", "Raid forum tags",
+                          "Forum tag ID per raid name. Empty: the tag named like the raid, e.g. Hyjal Summit.",
+                          advanced=True),
     "RAID_TYPE_TAG_IDS": Entry("raid_summary", "Raid type forum tags", "Forum tag ID for main and alt raids.",
                                advanced=True),
-    "RAID_TIER_BANNERS": Entry("raid_summary", "Tier banners", "Banner image per raid tier (a file on the server).",
+    "RAID_TIER_BANNERS": Entry("raid_summary", "Tier banners", "Banner image per raid name (a file on the server, or a web address).",
                                advanced=True),
     "TRACKED_POTION_BUFF_SPELL_IDS": Entry("raid_summary", "Potions counted",
                                            "Potion name and the spell ID of the buff it gives.", advanced=True),
@@ -316,12 +324,15 @@ CATALOG: Dict[str, Entry] = {
                                                                          "name.", widget="text_list", advanced=True),
 
     # --- Raid tiers --------------------------------------------------------------------------------
-    "CURRENT_TIER": Entry("raid_tiers", "Current tier", "Name, WarcraftLogs zone and bosses of the current tier."),
-    "PREVIOUS_TIER": Entry("raid_tiers", "Previous tier", "The tier before it, for comparisons."),
-    "FUTURE_TIERS": Entry("raid_tiers", "Upcoming tiers", "Ready to move into Current tier when the guild "
-                                                          "moves on.", advanced=True),
-    "TIER_SUB_INSTANCES": Entry("raid_tiers", "Raids within a tier",
-                                "For tiers made of several raids: which bosses belong to which raid.", advanced=True),
+    "RAID_ZONE_IDS": Entry(
+        "raid_tiers", "Current raids",
+        "The raids that count now, most important first. Parses on applications, raid summaries and attendance "
+        "use these. The list is read from WarcraftLogs once a day.", widget="choice_list",
+        choices=raids.zone_choices),
+    "RAID_PREVIOUS_ZONE_IDS": Entry(
+        "raid_tiers", "Earlier raids",
+        "Raids from before, still shown on applications and accepted for raid summaries.",
+        widget="choice_list", choices=raids.zone_choices),
 
     # --- Polls -------------------------------------------------------------------------------------------
     "POLL_CREATE_MOD_ONLY": Entry("polls", "Only moderators can start polls",
@@ -489,10 +500,30 @@ CATALOG: Dict[str, Entry] = {
         "Blizzard API explorer (Maintenance) first.", widget="text_list", advanced=True),
 
     # --- WarcraftLogs --------------------------------------------------------------------------------------
-    "SERVER_SLUG": Entry("warcraftlogs", "Realm",
-                         "Your realm as it appears in WarcraftLogs character links, e.g. \"spineshatter\"."),
-    "GUILD_NAME": Entry("warcraftlogs", "Guild name", "Exactly as on WarcraftLogs. Adds the guild's ranking to "
-                                                      "raid summaries."),
+    "WARCRAFTLOGS_SITE": Entry(
+        "warcraftlogs", "WarcraftLogs site",
+        "The WarcraftLogs site of the game you play, e.g. forever.warcraftlogs.com. Report and character links "
+        "use it too."),
+    "WARCRAFTLOGS_GUILD_ID": Entry(
+        "warcraftlogs", "Your guild on WarcraftLogs",
+        "The number at the end of your guild's WarcraftLogs page address, e.g. 838084 for "
+        "forever.warcraftlogs.com/guild/id/838084. Its name and server are read from WarcraftLogs."),
+    "WARCRAFTLOGS_CACHE_HOURS": Entry(
+        "warcraftlogs", "Reuse a character's parses for",
+        "Within this time, applications and lookups of the same character reuse the parses already read, "
+        "which saves WarcraftLogs' hourly limit. Refresh on a card reads them again.", unit="hours",
+        advanced=True),
+    "WARCRAFTLOGS_RESERVE_POINTS": Entry(
+        "warcraftlogs", "Keep for raid summaries",
+        "When fewer WarcraftLogs points than this are left in the hour, character lookups use what was read "
+        "before, so raid summaries still work. Your bots share one API key and its points.", unit="points",
+        advanced=True),
+    "SERVER_SLUG": Entry("warcraftlogs", "Realm (without a guild)",
+                         "Only when no guild is set above: your realm as it appears in WarcraftLogs character "
+                         "links.", advanced=True),
+    "GUILD_NAME": Entry("warcraftlogs", "Guild name (without a guild)",
+                        "Only when no guild is set above: your guild's name exactly as on WarcraftLogs.",
+                        advanced=True),
 
     # --- Item & spell icons ------------------------------------------------------------------------------
     "EMOJI_BLIZZARD_NAMESPACES": Entry(

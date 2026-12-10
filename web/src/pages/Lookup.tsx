@@ -8,6 +8,7 @@ import { ApiError, api, type LookupResult, type RosterCharacter } from "../lib/a
 import { timeAgo } from "../lib/time";
 import { CLASS_COLORS } from "../lib/wow";
 import { CardStatisticsCard, GearCard, ProfessionsCard, StatsCard, TalentsCard } from "../components/Gear";
+import { ParsesCard } from "../components/Parses";
 import { Avatar } from "../components/Audit";
 import { useToast } from "../components/Toast";
 import { Badge, Button, EmptyState, SectionHeader, Skeleton, StatTile } from "../components/ui";
@@ -218,10 +219,7 @@ export default function LookupPage() {
               <CardStatisticsCard statistics={result!.statistics} />
               <StatsCard groups={result!.stat_groups} />
               <ProfessionsCard professions={c.professions} />
-              <section className="card px-4 py-3 md:px-5">
-                <div className="label mb-1">WarcraftLogs</div>
-                <p className="text-faint">Parses show here once WarcraftLogs covers WoW Forever.</p>
-              </section>
+              <ParsesCard parses={result!.warcraftlogs} enabled={result!.warcraftlogs !== null} />
             </div>
           </div>
           {c.profile_updated && <p className="mt-4 text-2xs text-faint">Blizzard last updated this character on {new Date(c.profile_updated).toLocaleString()}.</p>}

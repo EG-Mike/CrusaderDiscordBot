@@ -24,6 +24,7 @@ import logging
 import aiohttp
 from typing import Optional
 
+import config
 from http_utils import basic_auth_header
 from storage import ApplicationStore
 
@@ -37,7 +38,9 @@ def _api_base(region: str) -> str:
 
 
 def _namespace(region: str) -> str:
-    return f"static-classic-{region}"
+    """The static namespace of the configured game version (BLIZZARD_STATIC_NAMESPACE,
+    e.g. static-forever-eu): item and spell IDs differ per game version."""
+    return f"{config.BLIZZARD_STATIC_NAMESPACE}-{region}"
 
 
 def _parse_icon_asset(media_data: dict) -> tuple:
@@ -128,11 +131,8 @@ class BlizzardClient:
 
     async def get_item(self, item_id: int) -> dict:
         """Returns {"id", "name", "icon_slug", "icon_url", "quality"} -
-        NOT "wowhead_url" (unlike wowhead.WowheadClient.get_item()) since
-        that's a Wowhead-specific display link this client has no opinion
-        on; callers that want one should build it themselves via
-        wowhead.item_wowhead_url(item_id) regardless of which client
-        resolved the item's name/icon/quality. `quality` is an int 0-5
+        NOT a link: callers build that with gear.item_url (the ITEM_LINK_URL
+        setting) regardless of which client resolved the item. `quality` is an int 0-5
         matching config.ITEM_QUALITY_COLORS' keys - see _fetch's docstring
         for the string->int mapping, since Blizzard's API returns a named
         quality type (e.g. "EPIC"), not Wowhead's numeric id.
@@ -141,7 +141,9 @@ class BlizzardClient:
         result is only cached if it fully resolved (icon_slug present AND
         name isn't the "Item #<id>" placeholder) - see _is_resolved.
         """
-        cached = self._cache.get(item_id)
+        # Per namespace: the same id is a different item in another game version.
+        cache_key = f"{_namespace(self.region)}:{item_id}"
+        cached = self._cache.get(cache_key)
         if cached is not None and _is_resolved(cached, item_id):
             log.debug("Item %s: cache hit, skipping Blizzard API fetch", item_id)
             return cached
@@ -149,7 +151,7 @@ class BlizzardClient:
 
         result = await self._fetch(item_id)
         if _is_resolved(result, item_id):
-            self._cache.set(item_id, **result)
+            self._cache.set(cache_key, **result)
         return result
 
     async def _fetch(self, item_id: int) -> dict:
@@ -273,6 +275,14 @@ class BlizzardClient:
         if icon_slug is not None:
             self._cache.set(cache_key, **result)
         return result
+
+# Blizzard's quality type -> the 0-5 the raid summary's quality squares use.
+_QUALITY_TYPE_TO_INT = {
+    "POOR": 0, "COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 4, "LEGENDARY": 5,
+}
+# The question-mark icon Blizzard answers with when it has no real icon for a spell.
+_PLACEHOLDER_SPELL_ICON_SLUGS = {"inv_misc_questionmark"}
+
 
 def _is_resolved(result: dict, item_id: int) -> bool:
     return result.get("icon_slug") is not None and result.get("name") != f"Item #{item_id}"

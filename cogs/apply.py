@@ -18,9 +18,12 @@ Flow:
      card_media_urls). /update-application opens the same form.
   4. The application is posted to the review channel: the gear summary,
      the statistics that matter for the role, requirements (Settings:
-     minimum level and item level), and, once WarcraftLogs covers the game
-     (APPLICATION_WARCRAFTLOGS_ENABLED), the applicant's parses. It also
-     shows on the dashboard's Applications page.
+     minimum level and item level), and the applicant's WarcraftLogs parses
+     in the raids that count (APPLICATION_WARCRAFTLOGS_ENABLED; one cached
+     request, raids.character_parses, measured by healing for healers). What
+     the card shows, and in which order, is the card layout (card_layout.py,
+     the dashboard's Card layout page). It also shows on the dashboard's
+     Applications page.
   5. A moderator or approver approves (roles, nickname, DM, and the character is linked
      to the applicant on the guild roster with their specs) or denies (DM),
      on the card or on the dashboard. Reset undoes a decision, "Refresh"
@@ -28,7 +31,7 @@ Flow:
      DMs the bot sends applicants.
 
 Decisions are methods without a Discord interaction (approve, deny,
-reset, refresh_gear, archive_decided), so the card's buttons and the
+reset, refresh_gear, archive_decided, warcraftlogs), so the card's buttons and the
 dashboard (webapi/applications_api.py) follow the same rules. Shared
 record helpers are in applications.py.
 
@@ -46,7 +49,7 @@ from zoneinfo import ZoneInfo
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 import application_card
 import applications
@@ -56,6 +59,7 @@ import emoji_library
 import gear
 import icons
 import name_tags
+import raids
 import roster
 import wow_api
 from applications import ApplicationError, Reviewer
@@ -474,33 +478,25 @@ class ApplyCog(commands.Cog):
         self.bot.add_view(template)
         bot_messages.register_updater("gear_check_explainer", self._sync_apply_explainer)
         bot_messages.register_updater("review_explainer", self._sync_review_explainer)
+        self.warcraftlogs_upkeep.start()
+
+    async def cog_unload(self):
+        self.warcraftlogs_upkeep.cancel()
+
+    @tasks.loop(hours=6)
+    async def warcraftlogs_upkeep(self):
+        """WarcraftLogs' raid list (daily) and the guild (weekly), for the raid
+        pickers and parses; old cached characters are dropped. A few points a day."""
+        if getattr(self.bot, "wcl", None) is None or not self.bot.wcl.client_id:
+            return
+        try:
+            await raids.refresh_zones(self.bot)
+            await raids.guild(self.bot)
+            await asyncio.to_thread(raids.prune_cache)
+        except Exception:
+            log.exception("WarcraftLogs upkeep failed")
 
     # --- the review card ------------------------------------------------------------------------------
-
-    def _format_boss_line(self, name, kills, pct) -> str:
-        if kills == 0:
-            return f"**{name}** — No logs"
-        pct_str = f"{pct:.0f}%" if pct is not None else "?"
-        return f"`{pct_str}` **{name}** — `{kills} kills`"
-
-    def _build_boss_list(self, tier_data, bosses: dict) -> str:
-        by_encounter_id = {}
-        if tier_data:
-            for b in tier_data.get("per_boss") or []:
-                if b.get("encounter_id") is not None:
-                    by_encounter_id[b["encounter_id"]] = b
-
-        lines = []
-        for boss_name, encounter_id in bosses.items():
-            entry = by_encounter_id.get(encounter_id)
-            kills = entry["kills"] if entry else 0
-            pct = entry["best_percent"] if entry else None
-            lines.append(self._format_boss_line(boss_name, kills, pct))
-
-        value = "\n".join(lines)
-        if len(value) > 1000:
-            value = value[:1000] + "\n… (truncated, see full profile)"
-        return value
 
     def _build_class_block(self, guild, class_name, spec, role, level, guild_name, offspec=None) -> str:
         class_icon = icons.resolve_class_icon(guild, class_name)
@@ -517,112 +513,20 @@ class ApplyCog(commands.Cog):
         lines.append(f"**Guild:** {guild_name or 'None'}")
         return "\n".join(lines)
 
-    def _count_full_clears(self, tier_data) -> int:
-        """
-        Number of full clears of the current tier: the minimum kill count
-        across ALL current-tier bosses (a boss with zero logged kills -
-        including one entirely absent from the WCL response - caps this at
-        0). Deliberately NOT total_kills (a sum across bosses): farming one
-        early boss repeatedly would inflate that sum past
-        NEW_TIER_LOG_THRESHOLD despite the applicant never having killed the
-        rest of the tier.
-        """
-        kills_by_encounter = {}
-        if tier_data:
-            for b in tier_data.get("per_boss") or []:
-                if b.get("encounter_id") is not None:
-                    kills_by_encounter[b["encounter_id"]] = b.get("kills", 0)
-        return min(
-            (kills_by_encounter.get(eid, 0) for eid in config.CURRENT_TIER["bosses"].values()),
-            default=0,
-        )
-
-    async def _compute_tier_and_boss_blocks(self, character: dict):
-        """
-        WarcraftLogs parses (APPLICATION_WARCRAFTLOGS_ENABLED), read once when
-        the application is posted. Everything rendered afterward reuses the
-        resulting text, so a decision doesn't wait on the API and a rebuild
-        can't silently change the numbers shown.
-        """
-        current_tier_data = None
-        if character.get("id") and config.CURRENT_TIER.get("zone_id"):
-            try:
-                current_tier_data = await self.bot.wcl.get_tier_data(
-                    character["id"], config.CURRENT_TIER["zone_id"]
-                )
-            except Exception:
-                log.exception("Failed to fetch current-tier data")
-
-        full_clears = self._count_full_clears(current_tier_data)
-        current_has_data = bool(
-            current_tier_data and current_tier_data.get("best_performance_average") is not None
-        )
-        # Fewer than NEW_TIER_LOG_THRESHOLD full clears - including zero - is
-        # what triggers the previous-tier fallback.
-        low_kill_count = full_clears < config.NEW_TIER_LOG_THRESHOLD
-
-        prev_tier_data = None
-        if (
-            low_kill_count
-            and character.get("id")
-            and config.PREVIOUS_TIER
-            and config.PREVIOUS_TIER.get("zone_id")
-        ):
-            try:
-                prev_tier_data = await self.bot.wcl.get_tier_data(
-                    character["id"], config.PREVIOUS_TIER["zone_id"]
-                )
-            except Exception:
-                log.exception("Failed to fetch previous-tier fallback data")
-                prev_tier_data = None
-            if prev_tier_data and prev_tier_data.get("best_performance_average") is None:
-                prev_tier_data = None
-
-        tier_lines = []
-        if low_kill_count:
-            clear_word = "clear" if full_clears == 1 else "clears"
-            note = (
-                f", so {config.PREVIOUS_TIER['name']} data is also included below."
-                if prev_tier_data else "."
-            )
-            tier_lines.append(
-                f"⚠️ **Limited current-tier clears** - this character has only {full_clears} "
-                f"full {clear_word} of {config.CURRENT_TIER['name']}{note}"
-            )
-        if current_has_data:
-            tier_lines.append(
-                f"**Best Avg ({config.CURRENT_TIER['name']}):** "
-                f"{current_tier_data['best_performance_average']:.1f}%"
-            )
-            tier_lines.append(
-                f"**Median Avg ({config.CURRENT_TIER['name']}):** "
-                f"{current_tier_data['median_performance_average']:.1f}%"
-            )
-        if prev_tier_data:
-            tier_lines.append(
-                f"**Best Avg ({config.PREVIOUS_TIER['name']}):** "
-                f"{prev_tier_data['best_performance_average']:.1f}%"
-            )
-            tier_lines.append(
-                f"**Median Avg ({config.PREVIOUS_TIER['name']}):** "
-                f"{prev_tier_data['median_performance_average']:.1f}%"
-            )
-
-        tier_block = "\n".join(tier_lines) if tier_lines else None
-        boss_block = (
-            f"**Per-boss best parse & kills ({config.CURRENT_TIER['name']})**\n"
-            + self._build_boss_list(current_tier_data, config.CURRENT_TIER["bosses"])
-        )
-        if prev_tier_data:
-            boss_block += (
-                f"\n\n**Per-boss best parse & kills ({config.PREVIOUS_TIER['name']})**\n"
-                + self._build_boss_list(prev_tier_data, config.PREVIOUS_TIER["bosses"])
-            )
-        hidden_block = None
-        if character.get("hidden"):
-            hidden_block = "⚠️ **Note:** This character's logs are marked hidden/private on WarcraftLogs."
-
-        return tier_block, boss_block, hidden_block
+    async def warcraftlogs(self, character_name: str, role: Optional[str], ruleset: Optional[str] = None, *,
+                           force: bool = False) -> Optional[dict]:
+        """The character's WarcraftLogs parses for its card (raids.character_parses:
+        one request, cached), or {"error": why} for the card to say so. None when
+        parses are off. Never raises: an application never waits on WarcraftLogs."""
+        if not config.APPLICATION_WARCRAFTLOGS_ENABLED or getattr(self.bot, "wcl", None) is None:
+            return None
+        try:
+            return await raids.character_parses(self.bot, character_name, role=role, ruleset=ruleset, force=force)
+        except raids.WarcraftLogsUnavailable as exc:
+            return {"error": str(exc), "fetched_at": time.time()}
+        except Exception:
+            log.exception("WarcraftLogs lookup failed for %s", character_name)
+            return {"error": "WarcraftLogs lookup failed (see the System log).", "fetched_at": time.time()}
 
     def _render_application_view(self, application: dict, message_id: int = None, *,
                                  all_buttons: bool = False) -> discord.ui.LayoutView:
@@ -975,7 +879,7 @@ class ApplyCog(commands.Cog):
 
     async def refresh_gear(self, message_id: int) -> dict:
         """Reads the character's gear from Blizzard again (it changes when the
-        player logs out)."""
+        player logs out), and its WarcraftLogs parses (unless read minutes ago)."""
         message_id = int(message_id)
         application = self.bot.store.get(message_id)
         if not applications.is_application(application) or not application.get("character_slug"):
@@ -987,7 +891,12 @@ class ApplyCog(commands.Cog):
             summary = await gear.fetch(self.bot, application["character_slug"], class_names)
         except (gear.GearError, wow_api.WowApiError) as exc:
             raise ApplicationError(f"Couldn't refresh the character: {exc}") from None
-        self.bot.store.update(message_id, **await self._gear_fields(summary))
+        fields = await self._gear_fields(summary)
+        parses = await self.warcraftlogs(summary["character"], application.get("role"), summary.get("ruleset"),
+                                         force=True)
+        if parses is not None:
+            fields["parses"] = parses
+        self.bot.store.update(message_id, **fields)
         await self._rerender(message_id)
         return self.bot.store.get(message_id)
 
@@ -1058,8 +967,9 @@ class ApplyCog(commands.Cog):
         except ApplicationError as exc:
             await interaction.followup.send(str(exc), ephemeral=True)
             return
-        await interaction.followup.send("Refreshed from Blizzard (as of the character's last logout).",
-                                        ephemeral=True)
+        await interaction.followup.send("Refreshed: gear from Blizzard (as of the character's last logout)"
+                                        + (" and parses from WarcraftLogs." if config.APPLICATION_WARCRAFTLOGS_ENABLED
+                                           else "."), ephemeral=True)
 
     # --- applying -------------------------------------------------------------------------------------
 
@@ -1112,7 +1022,6 @@ class ApplyCog(commands.Cog):
                 "a moderator know.", ephemeral=True)
             return
         char_data = {
-            "id": None,  # WarcraftLogs id, when parses are included
             "name": summary["character"],
             "slug": summary["slug"],
             "class_name": summary["class_name"],
@@ -1121,23 +1030,7 @@ class ApplyCog(commands.Cog):
             "profile_url": self._profile_url(summary["slug"]),
             "gear": summary,
         }
-        await self._add_warcraftlogs_id(char_data)
         await self._choose_specs(interaction, char_data)
-
-    async def _add_warcraftlogs_id(self, char_data: dict):
-        """With WarcraftLogs parses on: the character's WarcraftLogs id and
-        profile, for the tier and boss blocks. Never fails the application."""
-        if not config.APPLICATION_WARCRAFTLOGS_ENABLED or getattr(self.bot, "wcl", None) is None:
-            return
-        try:
-            found = await self.bot.wcl.get_character(char_data["name"], config.SERVER_SLUG, config.SERVER_REGION)
-        except Exception:
-            log.warning("WarcraftLogs lookup failed for %s", char_data["name"], exc_info=True)
-            return
-        if found:
-            char_data["id"] = found.get("id")
-            char_data["hidden"] = found.get("hidden")
-            char_data["wcl_url"] = found.get("profile_url")
 
     async def _handle_not_found(self, interaction: discord.Interaction, character: str):
         view = NotFoundView(self, interaction.user.id, character)
@@ -1167,29 +1060,15 @@ class ApplyCog(commands.Cog):
             await interaction.followup.send("Timed out waiting for the class - please start again.", ephemeral=True)
             return
         await self._choose_specs(interaction, {
-            "id": None, "name": character, "slug": wow_api.slug(character), "class_name": class_view.class_name,
+            "name": character, "slug": wow_api.slug(character), "class_name": class_view.class_name,
             "level": None, "guild_name": None, "profile_url": None, "gear": None,
         })
 
-    async def _suggest_spec(self, char_data, specs: List[str]) -> Optional[str]:
-        """The spec with the most talent points (Blizzard); with WarcraftLogs
-        parses on and no talents spent, the spec logged most this tier."""
+    @staticmethod
+    def _suggest_spec(char_data, specs: List[str]) -> Optional[str]:
+        """The spec with the most talent points (Blizzard)."""
         suggested = (char_data.get("gear") or {}).get("suggested_spec")
-        if suggested in specs:
-            return suggested
-        if config.APPLICATION_WARCRAFTLOGS_ENABLED and char_data.get("id"):
-            for tier in (config.CURRENT_TIER, config.PREVIOUS_TIER):
-                if not tier or not tier.get("zone_id"):
-                    continue
-                try:
-                    tier_data = await self.bot.wcl.get_tier_data(char_data["id"], tier["zone_id"])
-                except Exception:
-                    log.exception("Failed to fetch tier data for the spec suggestion")
-                    continue
-                found = _match_known_spec(specs, (tier_data or {}).get("primary_spec"))
-                if found:
-                    return found
-        return None
+        return suggested if suggested in specs else None
 
     async def _choose_specs(self, interaction: discord.Interaction, char_data: dict):
         """The rest of the application in one message only the applicant
@@ -1200,7 +1079,7 @@ class ApplyCog(commands.Cog):
             {"id": None, "name": s, "role": None} for s in config.CLASS_SPECS.get(char_data["class_name"], [])]
         specs = [s["name"] for s in spec_objects]
         spec_roles = {s["name"]: s.get("role") for s in spec_objects}
-        suggested_spec = await self._suggest_spec(char_data, specs)
+        suggested_spec = self._suggest_spec(char_data, specs)
 
         summary = char_data.get("gear") or {}
         found = f"**{char_data['name']}**"
@@ -1279,9 +1158,8 @@ class ApplyCog(commands.Cog):
             return ("Sorry, applications can't be submitted right now (the review channel isn't set up). Please let "
                     "a moderator know.")
         offspec = choice.get("offspec")
-        tier_block = boss_block = hidden_block = None
-        if config.APPLICATION_WARCRAFTLOGS_ENABLED and char_data.get("id"):
-            tier_block, boss_block, hidden_block = await self._compute_tier_and_boss_blocks(char_data)
+        parses = await self.warcraftlogs(char_data["name"], choice["role"],
+                                         (char_data.get("gear") or {}).get("ruleset"))
         files, problem = await self._screenshot_files(uploads, review_channel.guild)
 
         application = {
@@ -1302,11 +1180,8 @@ class ApplyCog(commands.Cog):
             "class_block": self._build_class_block(interaction.guild, char_data["class_name"], choice["spec"],
                                                    choice["role"], char_data.get("level"),
                                                    char_data.get("guild_name"), offspec),
-            "tier_block": tier_block,
-            "boss_block": boss_block,
-            "hidden_block": hidden_block,
+            "parses": parses,
             "profile_url": char_data.get("profile_url"),
-            "wcl_url": char_data.get("wcl_url"),
             "screenshot_files": [f.filename for f in files],
             "screenshot_urls": [],
             "channel_id": config.REVIEW_CHANNEL_ID,
@@ -1516,12 +1391,23 @@ class ApplyCog(commands.Cog):
         except (gear.GearError, wow_api.WowApiError) as exc:
             await interaction.followup.send(f"Couldn't look up **{name.strip()}**: {exc}", ephemeral=True)
             return
+        role = await self.likely_role(summary)
+        parses = await self.warcraftlogs(summary["character"], role, summary.get("ruleset"))
         view = application_card.lookup_view(
             summary, icons_by_key=await self._card_icons(summary), profile_url=self._profile_url(summary["slug"]),
             guild=interaction.guild, extra_facts=await self._roster_facts(summary["slug"]),
-            dashboard_url=dashboard_link(f"/lookup?name={quote(summary['character'])}"))
+            dashboard_url=dashboard_link(f"/lookup?name={quote(summary['character'])}"), parses=parses, role=role)
         await interaction.followup.send(view=view, ephemeral=not public,
                                         allowed_mentions=discord.AllowedMentions.none())
+
+    async def likely_role(self, summary: dict) -> Optional[str]:
+        """The role a looked-up character most likely plays: that of the spec
+        with the most talent points (no applicant to ask). Picks the parse
+        metric: healing for healers."""
+        _, class_specs = await self._reference()
+        class_name = summary.get("class_name") or ""
+        spec_roles = {s["name"]: s.get("role") for s in class_specs["by_name"].get(class_name) or []}
+        return default_role(class_name, summary.get("suggested_spec"), spec_roles)
 
     async def _roster_facts(self, character_slug: str) -> List[str]:
         """Where the character stands on the guild roster, as on the

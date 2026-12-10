@@ -3,10 +3,17 @@ Minimal WarcraftLogs (v2 GraphQL) client using the OAuth client-credentials flow
 
 Docs: https://www.warcraftlogs.com/api/docs
 - Token URL: https://www.warcraftlogs.com/oauth/token (shared across all game versions)
-- API URL:   https://fresh.warcraftlogs.com/api/v2/client (confirmed working host
-             for Fresh/Anniversary realms - the main www.warcraftlogs.com host
-             does NOT return Fresh characters, since each game-version site
-             serves its own database)
+- API URL:   https://{site}/api/v2/client, where the site is the
+             WARCRAFTLOGS_SITE setting (forever.warcraftlogs.com for WoW
+             Forever). Every game version has its own site with its own
+             database and IDs; the main www.warcraftlogs.com host doesn't
+             know Classic or Forever characters. Links to reports and
+             characters use the same site (site_url and friends).
+- WoW Forever: the API key must be opted in to WarcraftLogs' newer rate
+  limits (on the Forever site's profile page), else every request is a 401.
+  The budget is points per hour (1000 at the time of writing), shared by
+  every bot using the same key, so lookups ask for everything they need in
+  one request and their results are cached (raids.py).
 """
 
 import re
@@ -14,6 +21,7 @@ import time
 import asyncio
 import logging
 from collections import Counter
+from typing import Optional
 import aiohttp
 
 import config
@@ -23,7 +31,43 @@ from storage import ApplicationStore
 log = logging.getLogger("wow-apply-bot.wcl")
 
 TOKEN_URL = "https://www.warcraftlogs.com/oauth/token"
-API_URL = "https://fresh.warcraftlogs.com/api/v2/client"
+DEFAULT_SITE = "forever.warcraftlogs.com"
+METRICS = ("dps", "hps")  # what a character's rankings are measured by: damage, or healing for healers
+
+
+def site() -> str:
+    """The WarcraftLogs site of the game version the guild plays (WARCRAFTLOGS_SITE),
+    as a bare host. Settings validation keeps it a warcraftlogs.com host, since the
+    API token is sent there."""
+    value = (getattr(config, "WARCRAFTLOGS_SITE", "") or DEFAULT_SITE).strip().lower()
+    value = re.sub(r"^https?://", "", value)
+    return value.split("/", 1)[0] or DEFAULT_SITE
+
+
+def is_valid_site(host: str) -> bool:
+    host = re.sub(r"^https?://", "", (host or "").strip().lower()).split("/", 1)[0]
+    return bool(re.fullmatch(r"([a-z0-9-]+\.)?warcraftlogs\.com", host))
+
+
+def api_url() -> str:
+    return f"https://{site()}/api/v2/client"
+
+
+def site_url(path: str = "") -> str:
+    return f"https://{site()}/{path.lstrip('/')}"
+
+
+def report_url(report_code: str, fight_id=None) -> str:
+    return site_url(f"reports/{report_code}" + (f"#fight={fight_id}" if fight_id else ""))
+
+
+def character_url(region: str, server_slug: str, name: str) -> str:
+    from urllib.parse import quote
+    return site_url(f"character/{(region or '').lower()}/{server_slug}/{quote(name)}")
+
+
+def guild_url(guild_id) -> str:
+    return site_url(f"guild/id/{guild_id}")
 
 # Matches a bare WCL report code or a full report URL/link - the one place
 # this parsing lives (cogs/raid_summary.py and cogs/attendance.py both used
@@ -39,7 +83,7 @@ def extract_report_code(link: str) -> str:
     return match.group(1) if match else link
 
 
-# Backoff schedule for a 429 Too Many Requests from API_URL (WCL's hourly
+# Backoff schedule for a 429 Too Many Requests from the API (WCL's hourly
 # points budget, not a dead endpoint) - see _post_graphql. Sums to 220s;
 # get_report_summary() alone can make 20-30+ of these calls for one report
 # (one per kill fight, plus deaths/damage/healing/casts/potions/interrupts/
@@ -47,12 +91,6 @@ def extract_report_code(link: str) -> str:
 # this stays well short of Discord's ~15-minute interaction-followup
 # window even if the limit is hit more than once during one fetch.
 RATE_LIMIT_RETRY_BACKOFFS_SECONDS = [10, 30, 60, 120]
-
-# A character counts as Tank/Healer for get_report_role_composition() only
-# if they filled that role in at least this fraction of the fights they
-# appeared in (handles hybrids who tank/heal some pulls and DPS others) -
-# otherwise they're counted as DPS.
-ROLE_THRESHOLD = 0.70
 
 _ROLE_KEY_MAP = {
     "tanks": "tank", "tank": "tank",
@@ -74,8 +112,7 @@ def _normalize_role(role_key: str) -> str:
 # already cached). An incomplete entry just gets transparently re-fetched
 # once instead.
 _SUMMARY_KEYS = {
-    "zone", "start_time", "end_time", "fights", "kill_counts",
-    "kill_fight_roles", "parses", "deaths", "damage_done", "healing_done",
+    "zone", "start_time", "end_time", "fights", "kill_counts", "parses", "deaths", "damage_done", "healing_done",
     "overheal_pct", "overheal_raw", "activity", "potion_casts", "interrupts", "dispels",
 }
 
@@ -110,17 +147,6 @@ query ClassMap {
     classes {
       id
       name
-    }
-  }
-}
-"""
-
-# Fetches per-encounter rankings for a specific zone.
-CHARACTER_TIER_QUERY = """
-query CharacterTierLookup($id: Int!, $zoneId: Int!) {
-  characterData {
-    character(id: $id) {
-      zoneRankings(zoneID: $zoneId)
     }
   }
 }
@@ -165,7 +191,9 @@ query ReportFightsAndRankings($code: String!) {
         endTime
         bossPercentage
         fightPercentage
+        friendlyPlayers
       }
+      masterData { actors(type: "Player") { id name subType } }
       rankings
     }
   }
@@ -314,45 +342,114 @@ query ReportBuffsByTarget($code: String!, $fightIDs: [Int]!) {
 }
 """
 
-# Guild-level (not report-level) - a guild's speed/execution rankings across
-# every boss in a zone, i.e. "how does our kill of Boss X compare to other
-# guilds on the server/region". Best-effort: this JSON shape could not be
-# verified live (see wcl_client's module docstring), so get_guild_zone_rankings()
-# below parses it defensively and returns None on anything unexpected rather
-# than raising.
-#
-# zoneRanking (unlike Character.zoneRankings above, a JSON scalar that
-# needs no sub-selection) is a typed GuildZoneRankings! object - querying
-# it bare 400'd live with "must have a sub selection". The sub-selection
-# below picks the same field names get_guild_zone_rankings() already
-# parses (bestPerformanceAverage / rankings[].rank/serverRank/regionRank/
-# rankPercent/encounter.id/encounter.name) - those were themselves copied
-# from the confirmed-working Character.zoneRankings JSON shape used
-# elsewhere in this file, so it's an educated guess rather than a
-# confirmed schema, same caveat as before.
+# A guild's ranks for one raid (zone): progress (how far into the raid,
+# then how fast it got there), speed (fastest clear) and complete-raid speed,
+# each as world/region/server rank. Checked live on the Forever site
+# (2026-12-10): every part is null until the guild has a ranked kill.
 GUILD_ZONE_RANKINGS_QUERY = """
-query GuildZoneRankings($name: String!, $serverSlug: String!, $serverRegion: String!, $zoneId: Int!) {
+query GuildZoneRankings($id: Int!, $zoneId: Int!, $size: Int) {
   guildData {
-    guild(name: $name, serverSlug: $serverSlug, serverRegion: $serverRegion) {
+    guild(id: $id) {
       id
       name
       zoneRanking(zoneId: $zoneId) {
-        bestPerformanceAverage
-        rankings {
-          rank
-          serverRank
-          regionRank
-          rankPercent
-          encounter {
-            id
-            name
-          }
-        }
+        progress(size: $size) { worldRank { number } regionRank { number } serverRank { number } }
+        speed(size: $size) { worldRank { number } regionRank { number } serverRank { number } }
       }
     }
   }
 }
 """
+
+# A guild by its WarcraftLogs id (the number in /guild/id/<id>): its name and
+# server. WoW Forever has no realms: the "server" is the ruleset (slug
+# "pvp", name "PvP"), and character names are "First Surname".
+GUILD_QUERY = """
+query Guild($id: Int!) {
+  guildData { guild(id: $id) { id name faction { name } server { slug name region { slug } } } }
+}
+"""
+
+# The site's raids and dungeons, with their bosses. One request, refreshed
+# rarely (raids.py keeps it in the database).
+ZONES_QUERY = """
+query Zones {
+  worldData {
+    expansions {
+      id
+      name
+      zones { id name frozen encounters { id name } difficulties { id name sizes } }
+    }
+  }
+}
+"""
+
+# A report's raid and times only (about one point): enough to know which
+# raid a log is for without reading its fights and tables.
+REPORT_ZONE_QUERY = """
+query ReportZone($code: String!) {
+  reportData { report(code: $code) { title startTime endTime zone { id name } } }
+}
+"""
+
+RATE_LIMIT_FIELDS = "rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }"
+
+
+def character_parses_query(zone_ids: list, metric: str) -> str:
+    """One request for a character and its rankings in every given raid,
+    measured by `metric` (dps or hps), plus the rate-limit counter (free).
+    Zone ids and the metric go into the query text (aliases and an enum
+    can't be variables), so both are checked here."""
+    if metric not in METRICS:
+        raise ValueError(f"Unknown metric {metric!r}")
+    zones = "\n".join(f"      z{int(z)}: zoneRankings(zoneID: {int(z)}, metric: {metric})" for z in zone_ids)
+    return f"""
+query CharacterParses($name: String!, $serverSlug: String!, $serverRegion: String!) {{
+  characterData {{
+    character(name: $name, serverSlug: $serverSlug, serverRegion: $serverRegion) {{
+      id
+      name
+      classID
+      hidden
+      guilds {{ id name }}
+{zones}
+    }}
+  }}
+  {RATE_LIMIT_FIELDS}
+}}
+"""
+
+
+def parse_zone_rankings(zone_id: int, raw) -> dict:
+    """One raid's rankings (Character.zoneRankings) as plain data:
+    {zone_id, metric, size, best_average, median_average, kills, full_clears,
+    spec, bosses: [{id, name, kills, best, median, spec, fastest_ms}]}.
+    A boss without a kill has kills 0 and no percentages. full_clears is the
+    fewest kills of any boss (killing one boss often doesn't make a clear)."""
+    raw = raw if isinstance(raw, dict) else {}
+    bosses, specs = [], Counter()
+    for r in raw.get("rankings") or []:
+        encounter = r.get("encounter") or {}
+        kills = r.get("totalKills") or 0
+        bosses.append({
+            "id": encounter.get("id"), "name": encounter.get("name") or "?", "kills": kills,
+            "best": r.get("rankPercent"), "median": r.get("medianPercent"), "spec": r.get("spec"),
+            "fastest_ms": r.get("fastestKill") or None,
+        })
+        if r.get("spec"):
+            specs[r["spec"]] += kills or 1
+    return {
+        "zone_id": zone_id,
+        "metric": raw.get("metric"),
+        "size": raw.get("size"),
+        "best_average": raw.get("bestPerformanceAverage"),
+        "median_average": raw.get("medianPerformanceAverage"),
+        "kills": sum(b["kills"] for b in bosses),
+        "full_clears": min((b["kills"] for b in bosses), default=0),
+        "spec": specs.most_common(1)[0][0] if specs else None,
+        "bosses": bosses,
+    }
+
 
 # Root-level (not scoped to any report/character/guild) - WCL's own live
 # rate-limit counter for the current hourly window. Used by cogs/raid_summary.py's
@@ -390,10 +487,12 @@ class WarcraftLogsClient:
 
         # Set by _post_graphql the moment ANY request hits a 429, so a
         # request made moments later (e.g. the next kill fight in
-        # _fetch_player_details' loop) waits out the same known cooldown up
+        # the next request in a loop) waits out the same known cooldown up
         # front instead of hammering WCL again just to get refused a second
         # time - see _post_graphql's docstring.
         self._rate_limited_until = 0.0
+        # The latest rateLimitData any answer included (see _note_rate_limit).
+        self.rate_limit = None
 
     def invalidate_report(self, report_code: str):
         """Drops a report's ENTIRE cached entry (summary + any lazily-cached
@@ -432,10 +531,10 @@ class WarcraftLogsClient:
         return self._token
 
     async def _post_graphql(self, session: aiohttp.ClientSession, headers: dict, query: str,
-                             variables: dict | None = None) -> dict:
+                             variables: Optional[dict] = None) -> dict:
         """
         THE single low-level POST point for every GraphQL request this
-        client makes against API_URL - every call site used to do its own
+        client makes against the API - every call site used to do its own
         bare session.post()/raise_for_status(), none of which handled WCL's
         429 Too Many Requests specially, so hitting it anywhere (this
         client can make 20-30+ requests fetching one report) surfaced as a
@@ -467,11 +566,13 @@ class WarcraftLogsClient:
         backoffs = [*RATE_LIMIT_RETRY_BACKOFFS_SECONDS, None]  # None = final attempt, no more retries after
         for backoff in backoffs:
             async with session.post(
-                API_URL, json={"query": query, "variables": variables or {}}, headers=headers,
+                api_url(), json={"query": query, "variables": variables or {}}, headers=headers,
             ) as resp:
                 if resp.status != 429:
                     resp.raise_for_status()
-                    return await resp.json()
+                    payload = await resp.json()
+                    self._note_rate_limit(payload)
+                    return payload
                 if backoff is None:
                     resp.raise_for_status()  # out of retries - raise the 429 for the caller to handle
 
@@ -535,10 +636,7 @@ class WarcraftLogsClient:
         best_perf = zr.get("bestPerformanceAverage")
         median_perf = zr.get("medianPerformanceAverage")
 
-        profile_url = (
-            f"https://fresh.warcraftlogs.com/character/{server_region}/"
-            f"{server_slug}/{char['name']}"
-        )
+        profile_url = character_url(server_region, server_slug, char["name"])
 
         return {
             "id": char["id"],
@@ -552,138 +650,72 @@ class WarcraftLogsClient:
             "profile_url": profile_url,
         }
 
-    async def get_tier_data(self, character_id: int, zone_id: int):
-        """
-        Returns a dict with:
-          - best_performance_average / median_performance_average (overall, for this zone)
-          - per_boss: list of {encounter_id, encounter_name, kills, best_percent}
-          - total_kills: sum of kills across all encounters in this zone
-        """
+    def _note_rate_limit(self, payload: dict):
+        """Keeps the latest rate-limit counter from any answer that includes it."""
+        data = ((payload or {}).get("data") or {}).get("rateLimitData")
+        if isinstance(data, dict) and data.get("limitPerHour"):
+            self.rate_limit = {"limit_per_hour": data["limitPerHour"],
+                               "points_spent": data.get("pointsSpentThisHour") or 0,
+                               "points_reset_in": data.get("pointsResetIn"), "at": time.time()}
+
+    def points_left(self):
+        """Points left this hour as of the last answer that said so, or None
+        when unknown (or the hour it was about has passed)."""
+        rl = self.rate_limit
+        if not rl or time.time() - rl["at"] > (rl.get("points_reset_in") or 0):
+            return None
+        return max(0.0, rl["limit_per_hour"] - rl["points_spent"])
+
+    async def _query(self, query: str, variables: Optional[dict] = None) -> dict:
+        """One request; WarcraftLogs' errors become RuntimeError."""
         token = await self._get_token()
-        headers = {"Authorization": f"Bearer {token}"}
-        variables = {"id": character_id, "zoneId": zone_id}
-
         async with aiohttp.ClientSession(trust_env=True) as session:
-            payload = await self._post_graphql(session, headers, CHARACTER_TIER_QUERY, variables)
-
-        if "errors" in payload:
+            payload = await self._post_graphql(session, {"Authorization": f"Bearer {token}"}, query, variables)
+        if payload.get("errors") and not payload.get("data"):
             raise RuntimeError(f"WarcraftLogs API error: {payload['errors']}")
+        return payload.get("data") or {}
 
-        char = payload.get("data", {}).get("characterData", {}).get("character")
+    async def get_guild(self, guild_id: int):
+        """{"id", "name", "faction", "server_slug", "server_name", "region"} or None."""
+        guild = ((await self._query(GUILD_QUERY, {"id": int(guild_id)})).get("guildData") or {}).get("guild")
+        if not guild:
+            return None
+        server = guild.get("server") or {}
+        return {"id": guild["id"], "name": guild.get("name"), "faction": (guild.get("faction") or {}).get("name"),
+                "server_slug": server.get("slug"), "server_name": server.get("name"),
+                "region": ((server.get("region") or {}).get("slug") or "").lower()}
+
+    async def get_zones(self) -> list:
+        """Every zone on the site: [{id, name, expansion, frozen, encounters: [{id, name}],
+        difficulties: [{id, name, sizes}]}]."""
+        data = await self._query(ZONES_QUERY)
+        zones = []
+        for expansion in (data.get("worldData") or {}).get("expansions") or []:
+            for zone in expansion.get("zones") or []:
+                zones.append({"id": zone["id"], "name": zone.get("name") or f"Zone {zone['id']}",
+                              "expansion": expansion.get("name"), "frozen": bool(zone.get("frozen")),
+                              "encounters": [{"id": e["id"], "name": e.get("name")}
+                                             for e in zone.get("encounters") or []],
+                              "difficulties": zone.get("difficulties") or []})
+        return zones
+
+    async def get_character_parses(self, name: str, server_slug: str, server_region: str, zone_ids: list,
+                                   metric: str = "dps"):
+        """A character and its rankings in every given raid, in ONE request:
+        {"id", "name", "class_id", "hidden", "guilds", "url", "metric",
+        "zones": [parse_zone_rankings(...)]}, or None when WarcraftLogs doesn't
+        know the character (no logs yet). Raises on API errors."""
+        data = await self._query(character_parses_query(zone_ids, metric),
+                                 {"name": name, "serverSlug": server_slug, "serverRegion": server_region})
+        char = (data.get("characterData") or {}).get("character")
         if not char:
             return None
-
-        zr = char.get("zoneRankings") or {}
-        rankings = zr.get("rankings") or []
-
-        per_boss = []
-        total_kills = 0
-        spec_votes = Counter()
-        for r in rankings:
-            encounter = r.get("encounter") or {}
-            kills = r.get("totalKills", 0) or 0
-            total_kills += kills
-            per_boss.append({
-                "encounter_id": encounter.get("id"),
-                "encounter_name": encounter.get("name", "Unknown boss"),
-                "kills": kills,
-                "best_percent": r.get("rankPercent"),
-            })
-            spec = r.get("spec")
-            if spec:
-                spec_votes[spec] += kills or 1
-
-        primary_spec = spec_votes.most_common(1)[0][0] if spec_votes else None
-
         return {
-            "best_performance_average": zr.get("bestPerformanceAverage"),
-            "median_performance_average": zr.get("medianPerformanceAverage"),
-            "per_boss": per_boss,
-            "total_kills": total_kills,
-            "primary_spec": primary_spec,
+            "id": char.get("id"), "name": char.get("name") or name, "class_id": char.get("classID"),
+            "hidden": bool(char.get("hidden")), "guilds": [g.get("name") for g in char.get("guilds") or []],
+            "url": character_url(server_region, server_slug, char.get("name") or name), "metric": metric,
+            "zones": [parse_zone_rankings(int(z), char.get(f"z{int(z)}")) for z in zone_ids],
         }
-
-    async def _fetch_player_details(self, session, headers, report_code: str, fight_ids: list):
-        """
-        Shared by get_report_summary() (kill fights) and
-        get_report_role_composition() below (wipe fights) - one WCL request
-        per given fight, returning:
-          - kill_counts: {name: fight_count} - only meaningful when
-            fight_ids are kill fights (attendance's use).
-          - role_tally: {name: {"tank": n, "healer": n, "dps": n, "total": n,
-            "class": class_name}} - how many of THESE given fights each
-            character appeared in under each role bucket, plus their class
-            (first-seen - doesn't change across fights). Fight-set-agnostic
-            by design, so get_report_role_composition() can call this again
-            for wipe fights and merge the two tallies into a whole-report
-            picture (including a name -> class map for icons elsewhere in
-            a raid summary) without re-fetching the kill fights it already
-            has.
-
-        Verified against a real report (2026-07): report.fights[].kill is
-        true/false/null as expected (null = trash, false = wipe, true =
-        kill), and playerDetails(fightIDs: [...]) reliably returns `name`
-        per player across the dps/healers/tanks buckets.
-        """
-        kill_counts = {}
-        role_tally = {}
-        for fight_id in fight_ids:
-            player_payload = await self._post_graphql(
-                session, headers, REPORT_PLAYER_DETAILS_QUERY, {"code": report_code, "fightIDs": [fight_id]}
-            )
-
-            await asyncio.sleep(0.15)  # pacing - a full attendance run can hit
-                                        # dozens of these across a 5-log window
-
-            if "errors" in player_payload:
-                log.warning(
-                    "WCL error fetching playerDetails for fight %s in report %s: %s",
-                    fight_id, report_code, player_payload["errors"],
-                )
-                continue
-
-            report_data = (
-                player_payload.get("data", {}).get("reportData", {}).get("report") or {}
-            )
-            details = report_data.get("playerDetails") or {}
-            inner = details.get("data") if isinstance(details.get("data"), dict) else {}
-            buckets = inner.get("playerDetails", {}) if inner else {}
-            if not isinstance(buckets, dict):
-                # Seen live: WCL returns [] here (not the expected
-                # {dps/healers/tanks: [...]} dict) for some fights - a wipe
-                # fight with no meaningful player data, going by when this
-                # showed up. Treat as "no players for this fight" rather
-                # than crashing the whole report/composition fetch.
-                continue
-            for role_key, role_list in buckets.items():
-                if not isinstance(role_list, list):
-                    continue
-                for player in role_list:
-                    name = player.get("name")
-                    if not name:
-                        continue
-                    # kill_counts stays exactly as before (attendance's
-                    # behavior must not change here) - every playerDetails
-                    # entry counts, pets/summons included, same as always.
-                    kill_counts[name] = kill_counts.get(name, 0) + 1
-
-                    # role_tally (roster composition / class icons) is
-                    # narrower: WCL's playerDetails buckets have been seen
-                    # live to include non-player entries (pets/summons) -
-                    # 27 "raiders" on a 25-cap raid, going by report. Those
-                    # don't have a real WoW class, so filtering to the known
-                    # class set (config.CLASS_EMOJI_NAMES) excludes them
-                    # without needing to guess at a "is this a pet" field.
-                    class_name = player.get("type")
-                    if class_name not in config.CLASS_EMOJI_NAMES:
-                        continue
-                    tally = role_tally.setdefault(
-                        name, {"tank": 0, "healer": 0, "dps": 0, "total": 0, "class": class_name}
-                    )
-                    tally[_normalize_role(role_key)] += 1
-                    tally["total"] += 1
-
-        return kill_counts, role_tally
 
     def _parse_rankings(self, raw) -> list:
         """
@@ -988,7 +1020,7 @@ class WarcraftLogsClient:
         THE single per-report fetch point. Everything any feature needs from
         a WCL report - fight list (incl. wipes/trash, not just kills),
         parse rankings, deaths, damage done, the attendance kill-count
-        tally, and a KILL-FIGHTS-ONLY role tally - is fetched here ONCE per
+        tally - is fetched here ONCE per
         report code and cached together, so e.g. /checkattendance and a raid
         summary generated from the same log never pay for the same WCL
         requests twice. Cached in the same self._report_cache as before (see
@@ -997,15 +1029,9 @@ class WarcraftLogsClient:
         from before a field was added to it) is treated as a cache miss and
         transparently re-fetched.
 
-        "kill_fight_roles" is deliberately KILL FIGHTS ONLY (cheap, already
-        paid for by kill_counts' own fetch) - a full-report role tally
-        (needed to correctly classify hybrids who tank/heal some pulls and
-        DPS others) also needs the WIPE fights' playerDetails, which costs
-        one more WCL request per wipe. That's significant enough NOT to pay
-        on every summary fetch (attendance never needs it) - see
-        get_report_role_composition() below, which extends this tally
-        on-demand instead, only when a raid summary's comp section actually
-        needs it, and caches the result right alongside this report's entry.
+        Who was in each kill comes from the fights' own player lists, so
+        the cost doesn't grow with the number of pulls. The raid's roles are
+        a separate, lazily-fetched request (get_report_role_composition).
 
         Returns:
           {
@@ -1014,7 +1040,6 @@ class WarcraftLogsClient:
             "fights": [{"id","name","encounter_id","kill","difficulty",
                         "start_time","end_time","boss_percentage","fight_percentage"}, ...],
             "kill_counts": {name: kill_fight_count},        # attendance - verified shape
-            "kill_fight_roles": {name: {"tank","healer","dps","total","class"}},  # best-effort, kill fights only
             "parses": [{"name","class","spec","rank_percent","fight_id","boss_name","role"}, ...],  # best-effort
             "deaths": {name: death_count},                   # best-effort
             "damage_done": {name: total_damage},              # best-effort
@@ -1048,7 +1073,7 @@ class WarcraftLogsClient:
             if not report:
                 empty = {
                     "zone": None, "start_time": None, "end_time": None, "fights": [],
-                    "kill_counts": {}, "kill_fight_roles": {}, "parses": [], "deaths": {},
+                    "kill_counts": {}, "parses": [], "deaths": {},
                     "damage_done": {}, "healing_done": {}, "overheal_pct": {}, "overheal_raw": {}, "activity": {},
                     "potion_casts": {}, "interrupts": {}, "dispels": {},
                 }
@@ -1079,11 +1104,19 @@ class WarcraftLogsClient:
                 and not (f.get("encounterID") is None and (f.get("name") or "") in config.EXCLUDED_TRASH_FIGHT_NAMES)
             ]
             all_fight_ids = [f["id"] for f in fights]
-            kill_fight_ids = [f["id"] for f in fights if f["kill"]]
+            kill_fight_ids = {f["id"] for f in fights if f["kill"]}
 
-            kill_counts, kill_fight_roles = await self._fetch_player_details(
-                session, headers, report_code, kill_fight_ids
-            )
+            # Who was in each kill: the fights' own player lists (no extra
+            # requests; this used to be one playerDetails request per kill).
+            names_by_actor = {a["id"]: a["name"] for a in
+                              ((report.get("masterData") or {}).get("actors") or []) if a.get("name")}
+            kill_counts = {}
+            for f in report.get("fights") or []:
+                if f.get("id") in kill_fight_ids:
+                    for actor_id in set(f.get("friendlyPlayers") or []):
+                        name = names_by_actor.get(actor_id)
+                        if name:
+                            kill_counts[name] = kill_counts.get(name, 0) + 1
             parses = self._parse_rankings(report.get("rankings"))
             deaths = await self._fetch_deaths(session, headers, report_code, all_fight_ids)
             damage_done = await self._fetch_damage_done(session, headers, report_code, all_fight_ids)
@@ -1116,7 +1149,6 @@ class WarcraftLogsClient:
                 "end_time": report.get("endTime"),
                 "fights": fights,
                 "kill_counts": kill_counts,
-                "kill_fight_roles": kill_fight_roles,
                 "parses": parses,
                 "deaths": deaths,
                 "damage_done": damage_done,
@@ -1151,23 +1183,31 @@ class WarcraftLogsClient:
         self._report_cache.set(report_code, **summary)
         return summary
 
+    async def get_report_zone(self, report_code: str):
+        """{"id", "name"} of the report's raid, or None. From the summary cache
+        when the report was read before; otherwise one cheap request."""
+        cached = self._report_cache.get(report_code)
+        if cached is not None and "zone" in cached:
+            return cached["zone"]
+        data = await self._query(REPORT_ZONE_QUERY, {"code": report_code})
+        zone = (((data.get("reportData") or {}).get("report")) or {}).get("zone")
+        return {"id": zone.get("id"), "name": zone.get("name")} if zone else None
+
     async def get_report_role_composition(self, report_code: str) -> dict:
         """
-        Best-effort raid composition across the WHOLE report (not just kill
-        fights) - see ROLE_THRESHOLD above: a character counts as Tank/
-        Healer only if they filled that role in at least that fraction of
-        the fights they appeared in this report; everyone else counts as
-        DPS. Kill fights' data is reused from get_report_summary()'s own
-        fetch (already paid for); only the wipe fights need a fresh fetch
-        here, and that result is cached onto the same per-report cache
-        entry so a second raid summary for this report never re-fetches it.
+        The raid's composition across the report's fights (trash and wipes
+        included; excluded encounters left out), from ONE playerDetails
+        request: WarcraftLogs puts each character in one role bucket for the
+        whole selection, from the specs they played (it also lists the
+        specs with a count per fight). This used to be one request per wipe
+        fight (a point each, 20-80 a night); WarcraftLogs' per-report role
+        is close enough for a roster line and class icons. Cached onto the
+        report's cache entry.
 
         Returns {"tanks": [name,...], "healers": [...], "dps": [...],
         "classes": {name: class_name}}, or None if the report has no
-        fights. "classes" covers every character seen in ANY fight this
-        report (kill or wipe) - used elsewhere in a raid summary to prefix
-        names with a class icon (loot winners, damage/death leaderboards,
-        etc.) without a separate lookup.
+        fights. "classes" covers every character in the report - used
+        elsewhere in a raid summary to prefix names with a class icon.
         """
         summary = await self.get_report_summary(report_code)
         if not summary.get("fights"):
@@ -1178,39 +1218,34 @@ class WarcraftLogsClient:
         if cached_composition is not None and "classes" in cached_composition:
             return cached_composition
 
-        fights = summary["fights"]
-        kill_fight_ids = {f["id"] for f in fights if f["kill"]}
-        wipe_fight_ids = [f["id"] for f in fights if f["id"] not in kill_fight_ids]
-
         token = await self._get_token()
         headers = {"Authorization": f"Bearer {token}"}
         async with aiohttp.ClientSession(trust_env=True) as session:
-            _, wipe_tally = await self._fetch_player_details(session, headers, report_code, wipe_fight_ids)
+            payload = await self._post_graphql(
+                session, headers, REPORT_PLAYER_DETAILS_QUERY,
+                {"code": report_code, "fightIDs": [f["id"] for f in summary["fights"]]})
+        if "errors" in payload:
+            raise RuntimeError(f"WarcraftLogs API error: {payload['errors']}")
+        details = ((((payload.get("data") or {}).get("reportData") or {}).get("report") or {})
+                   .get("playerDetails") or {})
+        inner = details.get("data") if isinstance(details.get("data"), dict) else {}
+        buckets = inner.get("playerDetails") if isinstance(inner.get("playerDetails"), dict) else {}
 
-        tally = {name: dict(counts) for name, counts in summary["kill_fight_roles"].items()}
-        for name, counts in wipe_tally.items():
-            entry = tally.setdefault(name, {"tank": 0, "healer": 0, "dps": 0, "total": 0, "class": None})
-            for key in ("tank", "healer", "dps", "total"):
-                entry[key] += counts[key]
-            if entry.get("class") is None:
-                entry["class"] = counts.get("class")
+        roles = {"tank": [], "healer": [], "dps": []}
+        classes = {}
+        for role_key, players in buckets.items():
+            for player in players if isinstance(players, list) else []:
+                name = player.get("name")
+                # Pets and summons have no real class (config.CLASS_EMOJI_NAMES lists the real ones).
+                if not name or player.get("type") not in config.CLASS_EMOJI_NAMES or name in classes:
+                    continue
+                classes[name] = player["type"]
+                roles[_normalize_role(role_key)].append(name)
 
-        tanks, healers, dps, classes = [], [], [], {}
-        for name, counts in tally.items():
-            classes[name] = counts.get("class")
-            total = counts["total"] or 1
-            tank_frac = counts["tank"] / total
-            healer_frac = counts["healer"] / total
-            if tank_frac >= ROLE_THRESHOLD and tank_frac >= healer_frac:
-                tanks.append(name)
-            elif healer_frac >= ROLE_THRESHOLD:
-                healers.append(name)
-            else:
-                dps.append(name)
-
-        composition = {"tanks": tanks, "healers": healers, "dps": dps, "classes": classes}
-        cached_entry["role_composition"] = composition
-        self._report_cache.set(report_code, **cached_entry)
+        composition = {"tanks": roles["tank"], "healers": roles["healer"], "dps": roles["dps"], "classes": classes}
+        if summary.get("end_time"):  # a live report changes; see get_report_summary
+            cached_entry["role_composition"] = composition
+            self._report_cache.set(report_code, **cached_entry)
         return composition
 
     async def get_report_aura_uptime(self, report_code: str, boss_fight_ids: list) -> dict:
@@ -1362,73 +1397,30 @@ class WarcraftLogsClient:
         summary = await self.get_report_summary(report_code)
         return summary.get("kill_counts", {})
 
-    async def get_guild_zone_rankings(self, guild_name: str, server_slug: str, server_region: str, zone_id: int):
-        """
-        Best-effort guild-vs-guild speed/execution rankings across a zone
-        (the raid summary's "guild rank" section) - guild-level rather than
-        report-level, so NOT part of the per-report cache above, but cheap
-        enough (one request) to just call fresh each time it's needed.
-
-        Returns None (never raises) if the guild/zone can't be found or the
-        response shape is unexpected - see get_report_summary's parse
-        helpers for the same reasoning; this shape is likewise unverified
-        from this sandbox. The field name itself (Guild.zoneRanking,
-        singular) WAS confirmed live: the original guess "zoneRankings" got
-        a clear WCL error naming the correct field. Its sub-selection
-        (see GUILD_ZONE_RANKINGS_QUERY) was also confirmed live to be
-        REQUIRED - zoneRanking is a typed GuildZoneRankings! object, not a
-        JSON scalar like Character.zoneRankings - but the exact field
-        names inside it are still a guess (borrowed from the confirmed
-        Character.zoneRankings shape), so this can still return None on a
-        shape mismatch even with no errors reported.
-        """
-        token = await self._get_token()
-        headers = {"Authorization": f"Bearer {token}"}
-        variables = {
-            "name": guild_name, "serverSlug": server_slug,
-            "serverRegion": server_region, "zoneId": zone_id,
-        }
-
+    async def get_guild_zone_rankings(self, guild_id: int, zone_id: int, size=None):
+        """A guild's ranks in one raid: {"progress": {world, region, server},
+        "speed": {...}} (a part is None until WarcraftLogs ranks the guild),
+        or None when the guild isn't found. Never raises: the raid summary
+        shows it only when it's there."""
         try:
-            async with aiohttp.ClientSession(trust_env=True) as session:
-                payload = await self._post_graphql(session, headers, GUILD_ZONE_RANKINGS_QUERY, variables)
+            data = await self._query(GUILD_ZONE_RANKINGS_QUERY,
+                                     {"id": int(guild_id), "zoneId": int(zone_id), "size": size})
         except Exception:
-            log.warning("Failed to fetch guild zone rankings for %s", guild_name, exc_info=True)
+            log.warning("Couldn't read the guild's WarcraftLogs ranks for zone %s", zone_id, exc_info=True)
             return None
-
-        if "errors" in payload:
-            log.warning("WCL error fetching guild zone rankings: %s", payload["errors"])
-            return None
-
-        guild = payload.get("data", {}).get("guildData", {}).get("guild")
+        guild = (data.get("guildData") or {}).get("guild")
         if not guild:
             return None
+        ranking = guild.get("zoneRanking") or {}
 
-        raw = guild.get("zoneRanking")
-        if not isinstance(raw, dict):
-            return None
+        def ranks(part):
+            if not isinstance(part, dict):
+                return None
+            found = {key: ((part.get(f"{key}Rank") or {}).get("number")) for key in ("world", "region", "server")}
+            return found if any(found.values()) else None
 
-        per_boss = []
-        try:
-            for r in raw.get("rankings") or []:
-                encounter = r.get("encounter") or {}
-                per_boss.append({
-                    "encounter_id": encounter.get("id"),
-                    "encounter_name": encounter.get("name"),
-                    "rank": r.get("rank"),
-                    "server_rank": r.get("serverRank"),
-                    "region_rank": r.get("regionRank"),
-                    "speed_percent": r.get("rankPercent"),
-                })
-        except Exception:
-            log.warning("Unexpected shape for guild zone rankings - skipping", exc_info=True)
-            return None
-
-        return {
-            "guild_name": guild.get("name"),
-            "best_performance_average": raw.get("bestPerformanceAverage"),
-            "per_boss": per_boss,
-        }
+        return {"guild_name": guild.get("name"), "progress": ranks(ranking.get("progress")),
+                "speed": ranks(ranking.get("speed"))}
 
     async def get_report_attendance(self, report_code: str, min_kills: int = 1) -> set:
         """
@@ -1457,9 +1449,7 @@ class WarcraftLogsClient:
             token = await self._get_token()
             headers = {"Authorization": f"Bearer {token}"}
             async with aiohttp.ClientSession(trust_env=True) as session:
-                async with session.post(API_URL, json={"query": RATE_LIMIT_QUERY}, headers=headers) as resp:
-                    resp.raise_for_status()
-                    payload = await resp.json()
+                payload = await self._post_graphql(session, headers, RATE_LIMIT_QUERY)
         except Exception:
             log.warning("Failed to fetch WCL rate limit status", exc_info=True)
             return None

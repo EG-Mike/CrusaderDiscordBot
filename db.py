@@ -408,6 +408,30 @@ _SCHEMA = [
         items       INTEGER NOT NULL DEFAULT 0
     )
     """,
+    # WarcraftLogs (raids.py): the site's raids (zones) with their bosses,
+    # from WarcraftLogs' own zone list, so raids are data rather than code;
+    # and each character's rankings, so an application, Refresh and /lookup
+    # within the cache time cost no WarcraftLogs points. Per site, since
+    # every game version has its own WarcraftLogs site and IDs.
+    """
+    CREATE TABLE IF NOT EXISTS wcl_zones (
+        site       TEXT NOT NULL,
+        zone_id    INTEGER NOT NULL,
+        name       TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (site, zone_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS wcl_characters (
+        site       TEXT NOT NULL,
+        lookup     TEXT NOT NULL,
+        data       TEXT NOT NULL,
+        fetched_at REAL NOT NULL,
+        PRIMARY KEY (site, lookup)
+    )
+    """,
     # Web dashboard login sessions. Only a SHA-256 of the cookie token is
     # stored, so a leaked database file can't be replayed as a login.
     """

@@ -20,7 +20,7 @@ Fields of a record (older records may lack the newer ones):
   (the offspec, as a list of one), off_spec_id, note, screenshot_files (the
   card's own files, "attachment://..."), screenshot_urls (their addresses),
   gear (gear.summarise, with portraits), icons ({"item:id"/"profession:id": emoji}),
-  gear_text (older records), gear_checked_at, profile_url, wcl_url,
+  gear_text (older records), gear_checked_at, profile_url, wcl_url (older records), parses,
   channel_id, submitted_at, original_message_id, last_decision,
   decision ({status, by_id, by_name, via, at, roles_assigned, roles_kept,
   nickname, roster, reason}), decision_footer (the card's footer text).
@@ -212,9 +212,10 @@ def public_detail(store, guild, message_id: int, record: dict, *,
         # The chosen achievement statistics (card_stats.py), e.g. raid boss kills, grouped as on the card.
         "statistics": {"title": config.APPLICATION_STATISTICS_TITLE or None,
                        "groups": card_stats.lines((summary or {}).get("achievement_stats")) if summary else []},
-        # Parses join here once WarcraftLogs covers the game version (APPLICATION_WARCRAFTLOGS_ENABLED).
-        "warcraftlogs": {"enabled": bool(config.APPLICATION_WARCRAFTLOGS_ENABLED),
-                         "text": "\n\n".join(filter(None, (record.get("tier_block"), record.get("boss_block"))))
+        # WarcraftLogs parses (raids.character_parses, stored when the application came in or was
+        # refreshed); older records only have the card's text.
+        "warcraftlogs": {"enabled": bool(config.APPLICATION_WARCRAFTLOGS_ENABLED), "parses": record.get("parses"),
+                         "text": None if record.get("parses") is not None else "\n\n".join(filter(None, (record.get("tier_block"), record.get("boss_block"))))
                          or None},
     }
 

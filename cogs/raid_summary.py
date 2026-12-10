@@ -1,6 +1,6 @@
 """
 Raid summary feature - posts a presentable per-raid recap (banner, links to
-the full log + Wipefest analysis, a compact loot list with real item icons/
+the full log (and an optional analysis link), a compact loot list with real item icons/
 Wowhead links, boss-by-boss pulls with kill time + wipe breakdown + fastest-
 kill tracking, elite parses, personal bests, top damage, roster composition,
 guild rank, a death leaderboard) as a new thread in a Discord forum channel,
@@ -81,10 +81,8 @@ Design, per discussion:
     missing/unconfigured banner just means no banner, never blocks posting.
   - Kill-time/clear-time/parse records: self._get_records() persists three
     things across raids - see RECORDS_KEY: (1) per encounter, the fastest
-    kill time we've ever recorded; (2) per raid instance (see
-    config.TIER_SUB_INSTANCES - some tiers, e.g. "BT/Hyjal", bundle two
-    real WoW raid instances together, and clear time is tracked per real
-    instance, not per tier), the fastest full clear; (3) per (encounter,
+    kill time we've ever recorded; (2) per raid (a WarcraftLogs zone,
+    raids.py), the fastest full clear; (3) per (encounter,
     character), that character's own best parse on that boss. Every posted
     summary compares against whatever's on record: kill/clear times get the
     delta + a ⚡ badge on a new (or tied) fastest, and any parse that beats
@@ -123,8 +121,8 @@ Design, per discussion:
     against however many messages existed before (see _reconcile_pages -
     edits messages in place, sends new ones if longer, deletes leftovers if
     shorter).
-  - Fun stats: top-3 leaderboards for Activity %, combined Destruction+
-    Haste potion use (headed by both potions' real Wowhead item icons),
+  - Fun stats: top-3 leaderboards for Activity %, combined potion use
+    (config.TRACKED_POTION_BUFF_SPELL_IDS, headed by the potions' item icons),
     interrupts, dispels (both headed by a decorative Wowhead spell icon -
     Kick/Dispel Magic), overall damage, overall healing, and least-
     overhealed % (healers only - see _build_overheal_block). All share one
@@ -168,8 +166,8 @@ import os
 import re
 import asyncio
 import logging
-from collections import Counter
 from datetime import datetime, timezone
+from typing import Optional
 from zoneinfo import ZoneInfo
 
 import discord
@@ -177,10 +175,11 @@ from discord import app_commands
 from discord.ext import commands
 
 import config
+import gear
 import icons
 import gargul_loot
-import wowhead
-from wcl_client import extract_report_code as _extract_report_code
+import raids
+from wcl_client import extract_report_code as _extract_report_code, report_url
 from storage import ApplicationStore
 from permissions import member_is_moderator
 
@@ -236,6 +235,19 @@ MAX_CHARS_PER_PAGE = 3500
 MAX_UNITS_PER_PAGE = 24
 
 
+def potion_title(title: str) -> str:
+    """"Top Potion Users (Major Spellblasting Potion + Major Frenzy Potion)" from the tracked potions."""
+    names = " + ".join(config.TRACKED_POTION_BUFF_SPELL_IDS)
+    return f"{title} ({names})" if names else title
+
+
+async def raid_autocomplete(interaction: discord.Interaction, current: str):
+    """The counted raids (raids.py) matching what's typed, for a `tier` option."""
+    typed = (current or "").lower()
+    return [app_commands.Choice(name=t["name"][:100], value=t["name"][:100])
+            for t in raids.all_tiers() if typed in t["name"].lower()][:25]
+
+
 def _wcl_fetch_error_message(report_code: str, exc: Exception) -> str:
     """
     Turns a raw get_report_summary() exception into something a moderator
@@ -258,7 +270,7 @@ def _wcl_fetch_error_message(report_code: str, exc: Exception) -> str:
     return f"Couldn't fetch WCL report `{report_code}`: {detail}"
 
 
-def _extract_log_report_code(embed: discord.Embed) -> str | None:
+def _extract_log_report_code(embed: discord.Embed) -> Optional[str]:
     """Pulls a WCL report code out of a #logs channel post's embed. The
     exact field layout is up to whatever third-party webhook/app posts
     there (e.g. "Crusader's Logs") - rather than assume one fixed spot,
@@ -276,11 +288,9 @@ def _extract_log_report_code(embed: discord.Embed) -> str | None:
     return None
 
 
-def _wipefest_fight_url(report_code: str, fight_id: int) -> str:
-    """Wipefest's per-fight deep link - confirmed live: WCL's fight ID
-    (already recorded per fight in the report cache) is literally the same
-    ID Wipefest uses in its own /fight/<id> URL segment, not a guess."""
-    return f"https://www.wipefest.gg/report/{report_code}/fight/{fight_id}?gameVersion=warcraft-fresh"
+def _fight_url(report_code: str, fight_id: int) -> str:
+    """A pull's link on the boss lines: the fight on WarcraftLogs."""
+    return report_url(report_code, fight_id)
 
 
 def _boss_name(p: dict, fight_names: dict) -> str:
@@ -402,10 +412,8 @@ class RaidSummaryOptionsView(discord.ui.View):
         log gets Summarized - see RaidLogsCog._post_summary_prompt), rather
         than duplicating this whole dropdown-then-modal flow in a second
         place. When set, the corresponding select is never created at all -
-        tier and clear-status still always need a human pick, since neither
-        is reliably inferable (this bot only tracks CURRENT_TIER/
-        PREVIOUS_TIER's exact two names - see _resolve_tier - and an older
-        tier or alt-run zone can't be assumed to be either one).
+        raid and clear-status still always need a human pick (a report's
+        zone may not be one of the counted raids, raids.py).
         default_tier best-effort pre-selects the tier dropdown (still
         changeable) when the log's own zone text looks like a match -
         never trusted blindly, since guessing wrong and letting it through
@@ -418,12 +426,12 @@ class RaidSummaryOptionsView(discord.ui.View):
         self.raid_type = preset_raid_type
         self.report_code = preset_report_code
 
+        tiers = raids.all_tiers()[:LOGS_SELECT_LIMIT]
         self.tier_select = discord.ui.Select(
-            placeholder="Tier",
-            options=[
-                discord.SelectOption(label=config.CURRENT_TIER["name"], value=config.CURRENT_TIER["name"]),
-                discord.SelectOption(label=config.PREVIOUS_TIER["name"], value=config.PREVIOUS_TIER["name"]),
-            ],
+            placeholder="Raid",
+            options=[discord.SelectOption(label=t["name"][:100], value=t["name"][:100]) for t in tiers]
+            or [discord.SelectOption(label="No raids chosen (dashboard: Settings, Raid tiers)", value="-")],
+            disabled=not tiers,
         )
         self.tier_select.callback = self._on_tier_select
         self.add_item(self.tier_select)
@@ -636,9 +644,6 @@ class RaidSummaryCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.forum_channel_id = config.RAID_SUMMARY_FORUM_CHANNEL_ID
-        self.server_slug = config.SERVER_SLUG
-        self.server_region = config.SERVER_REGION
-        self.guild_name = (config.GUILD_NAME or None)  # optional - enables the guild-rank section
         logs_channel_id = (config.RAID_LOGS_CHANNEL_ID or None)
         self.logs_channel_id = int(logs_channel_id) if logs_channel_id else None  # optional - enables the report picker
         self._bulk_tasks = []  # keeps /raidsummary-bulk's background task(s) alive - see raidsummary_bulk
@@ -819,18 +824,15 @@ class RaidSummaryCog(commands.Cog):
     # --- tier / banner resolution -------------------------------------------
 
     def _resolve_tier(self, tier_name: str) -> dict:
-        for tier in (config.CURRENT_TIER, config.PREVIOUS_TIER):
-            if tier["name"] == tier_name:
-                return tier
-        raise ValueError(f"Unknown tier '{tier_name}'.")
+        """A counted raid (raids.py) by name; ValueError for anything else."""
+        tier = raids.find(tier_name)
+        if tier is None:
+            raise ValueError(f"'{tier_name}' isn't one of the raids that count (dashboard: Settings, Raid tiers).")
+        return tier
 
     def _tier_clear_groupings(self, tier: dict) -> dict:
-        """{instance display name: [boss names]} - config.TIER_SUB_INSTANCES'
-        breakdown for this tier if configured, otherwise the whole tier
-        treated as one single instance under its own name."""
-        sub_instances = config.TIER_SUB_INSTANCES.get(tier["name"])
-        if sub_instances:
-            return sub_instances
+        """{instance display name: [boss names]}: a WarcraftLogs zone is one
+        raid instance, so the whole raid under its own name."""
         return {tier["name"]: list(tier["bosses"].keys())}
 
     def _load_banner(self, tier_name: str):
@@ -853,8 +855,8 @@ class RaidSummaryCog(commands.Cog):
     def _resolve_applied_tags(self, forum_channel: discord.ForumChannel, tier_name: str,
                                clear_status_value: str, raid_type_value: str) -> list:
         """
-        Tier and raid-type tags are matched by exact Discord tag ID
-        (config.TIER_TAG_IDS / RAID_TYPE_TAG_IDS); the clear-status tag is
+        Raid tags by Discord tag ID (config.TIER_TAG_IDS) or else by the
+        raid's name, raid-type tags by ID (RAID_TYPE_TAG_IDS); the clear-status tag is
         matched by name (config.CLEAR_STATUS_TAG_NAMES - no fixed ID was
         given for those). Either way, a tag that isn't actually present in
         this forum channel right now is silently skipped rather than
@@ -863,9 +865,11 @@ class RaidSummaryCog(commands.Cog):
         available_by_id = {t.id: t for t in forum_channel.available_tags}
         wanted_ids = []
         if tier_name in config.TIER_TAG_IDS:
-            wanted_ids.append(config.TIER_TAG_IDS[tier_name])
+            wanted_ids.append(int(config.TIER_TAG_IDS[tier_name]))
+        else:  # a tag named like the raid
+            wanted_ids += [t.id for t in forum_channel.available_tags if t.name.lower() == tier_name.lower()]
         if raid_type_value in config.RAID_TYPE_TAG_IDS:
-            wanted_ids.append(config.RAID_TYPE_TAG_IDS[raid_type_value])
+            wanted_ids.append(int(config.RAID_TYPE_TAG_IDS[raid_type_value]))
         applied = [available_by_id[tid] for tid in wanted_ids if tid in available_by_id]
 
         clear_status_name = config.CLEAR_STATUS_TAG_NAMES.get(clear_status_value, "").lower()
@@ -965,8 +969,8 @@ class RaidSummaryCog(commands.Cog):
         fully resolve (rather than trusting a partial Blizzard result) -
         cheap insurance against one source having a gap (e.g. an item not
         yet in Blizzard's Classic namespace) the other might still cover.
-        Always adds "wowhead_url" itself (from wowhead.item_wowhead_url(),
-        a pure string build, not a fetch) regardless of which source
+        Always adds "wowhead_url" itself (gear.item_url: the ITEM_LINK_URL
+        setting for the game version, a pure string build) regardless of which source
         resolved the name/icon/quality - see get_item()'s own docstring in
         blizzard_client.py for why that client has no opinion on it.
         """
@@ -977,7 +981,7 @@ class RaidSummaryCog(commands.Cog):
                 result = None  # didn't fully resolve - fall through to Wowhead instead of trusting a placeholder
         if result is None:
             result = await self.bot.wowhead.get_item(item_id)
-        return {**result, "wowhead_url": wowhead.item_wowhead_url(item_id)}
+        return {**result, "wowhead_url": gear.item_url(item_id)}
 
     async def _get_spell_icon_url(self, spell_id: int) -> str:
         """
@@ -1039,10 +1043,8 @@ class RaidSummaryCog(commands.Cog):
 
             offspec_tag = " *(OS)*" if row["offspec"] else ""
             class_icon = self._name_icon(guild, classes_map.get(row["character"]))
-            lines.append(
-                f"{icon_cache[item_id]} [{item['name']}]({item['wowhead_url']}) → "
-                f"{class_icon}**{row['character']}**{offspec_tag}"
-            )
+            name = f"[{item['name']}]({item['wowhead_url']})" if item.get("wowhead_url") else item["name"]
+            lines.append(f"{icon_cache[item_id]} {name} → {class_icon}**{row['character']}**{offspec_tag}")
         return lines
 
     def _group_fights_by_encounter(self, fights: list) -> dict:
@@ -1084,7 +1086,7 @@ class RaidSummaryCog(commands.Cog):
         (wipe) fight in a boss's group gets its own indented line below the
         boss's summary line, in pull order, showing the boss's remaining
         health % at that wipe. "killed"/"Wipe N" are each a link straight
-        to that specific pull's Wipefest analysis (see _wipefest_fight_url).
+        to that specific pull on WarcraftLogs (see _fight_url).
         """
         lines = []
         newly_killed = []
@@ -1122,7 +1124,7 @@ class RaidSummaryCog(commands.Cog):
                     else:
                         badge = f" ({_format_delta(delta)})"
 
-                kill_url = _wipefest_fight_url(report_code, kill_fight["id"])
+                kill_url = _fight_url(report_code, kill_fight["id"])
                 lines.append(
                     f"✅ **{boss_name}** — [killed]({kill_url}) in {pulls} pull{'s' if pulls != 1 else ''} "
                     f"({clock}){badge}"
@@ -1137,7 +1139,7 @@ class RaidSummaryCog(commands.Cog):
                 wipe_number += 1
                 pct = f.get("boss_percentage")
                 pct_text = f"{round(pct)}%" if pct is not None else "?"
-                wipe_url = _wipefest_fight_url(report_code, f["id"])
+                wipe_url = _fight_url(report_code, f["id"])
                 lines.append(f" ↳ [Wipe {wipe_number}]({wipe_url}): {pct_text}")
 
         return lines, newly_killed, new_fastest_kills
@@ -1356,7 +1358,7 @@ class RaidSummaryCog(commands.Cog):
 
     async def _build_potions_block(self, potion_casts: dict, guild: discord.Guild, classes_map: dict,
                                     records: dict, tier_name: str) -> tuple:
-        """Top-3 "Destruction + Haste potions used" leaderboard (config.
+        """Top-3 "potions used" leaderboard (config.
         TRACKED_POTION_BUFF_SPELL_IDS, combined into one count per player by
         wcl_client._fetch_buff_usage_by_player - tracked via the temporary
         buff each potion grants, not a Casts-table cast, since a potion's
@@ -1372,7 +1374,7 @@ class RaidSummaryCog(commands.Cog):
             if item.get("icon_url"):
                 icon_prefix += await icons.ensure_item_emoji(self.bot, item_id, item["icon_url"])
         return self._build_ranked_block(
-            "Top Potion Users (Destruction + Haste)", icon_prefix or "🧪", potion_casts, guild, classes_map,
+            potion_title("Top Potion Users"), icon_prefix or "🧪", potion_casts, guild, classes_map,
             lambda v: f"{int(v)} used",
             records=records, tier_name=tier_name, stat_key="potions_used", direction="high",
             delta_fmt=lambda v: f"{int(round(v))}",
@@ -1587,34 +1589,26 @@ class RaidSummaryCog(commands.Cog):
         return block, updates
 
     async def _build_guild_rank_block(self, tier: dict, fights_by_encounter: dict) -> str:
-        if not self.guild_name:
+        """The guild's WarcraftLogs ranks in this raid (progress and speed;
+        world, region and server), when WarcraftLogs has ranked the guild."""
+        guild_id = raids.server()["guild_id"]
+        if not guild_id:
             return ""
-        try:
-            rankings = await self.bot.wcl.get_guild_zone_rankings(
-                self.guild_name, self.server_slug, self.server_region, tier["zone_id"]
-            )
-        except Exception:
-            log.warning("Guild zone ranking lookup failed", exc_info=True)
-            return ""
-        if not rankings:
+        ranking = await self.bot.wcl.get_guild_zone_rankings(guild_id, tier["zone_id"], tier.get("size"))
+        if not ranking:
             return ""
 
-        lines = []
-        for pb in rankings.get("per_boss") or []:
-            if pb.get("encounter_id") not in fights_by_encounter:
-                continue
-            bits = []
-            if pb.get("server_rank"):
-                bits.append(f"server #{pb['server_rank']}")
-            if pb.get("region_rank"):
-                bits.append(f"region #{pb['region_rank']}")
-            if pb.get("speed_percent") is not None:
-                bits.append(f"{pb['speed_percent']:.1f}% speed")
-            if bits:
-                lines.append(f"🏰 **{pb.get('encounter_name') or 'Unknown boss'}** — {', '.join(bits)}")
+        def line(label, ranks):
+            if not ranks:
+                return None
+            bits = [f"{where} #{ranks[key]}" for key, where in (("server", "server"), ("region", "region"),
+                                                                ("world", "world")) if ranks.get(key)]
+            return f"🏰 **{label}** — {', '.join(bits)}" if bits else None
+
+        lines = list(filter(None, [line("Progress", ranking.get("progress")), line("Speed", ranking.get("speed"))]))
         if not lines:
             return ""
-        return "**Guild ranks this tier**\n" + "\n".join(lines)
+        return f"**Guild ranks in {tier['name']}**\n" + "\n".join(lines)
 
     def _report_timing(self, summary: dict) -> dict:
         """
@@ -1652,11 +1646,11 @@ class RaidSummaryCog(commands.Cog):
         return {"date": report_date, "duration_line": duration_line}
 
     def _build_links_block(self, report_code: str) -> str:
-        return (
-            "**Links**\n"
-            f"📜 [Full log](https://fresh.warcraftlogs.com/reports/{report_code})\n"
-            f"📊 [Wipefest analysis](https://www.wipefest.gg/report/{report_code}?gameVersion=warcraft-fresh)"
-        )
+        lines = ["**Links**", f"📜 [Full log]({report_url(report_code)})"]
+        template = (config.RAID_SUMMARY_ANALYSIS_URL or "").strip()
+        if template.startswith("https://"):  # e.g. an analysis site that covers the game version
+            lines.append(f"📊 [Analysis]({template.replace('{report}', report_code)})")
+        return "\n".join(lines)
 
     # --- tldr / footer text (rebuilt fresh on every edit, see module docstring) --
 
@@ -1763,7 +1757,7 @@ class RaidSummaryCog(commands.Cog):
         separately from the header content, so it always starts on a fresh
         message rather than sharing space with whatever's left on the last
         header page - normally message #2. pre_loot_blocks[0] is always the
-        links block (WCL log + Wipefest) - see the command handler, which
+        links block (WarcraftLogs report, optional analysis link) - see the command handler, which
         builds it that way so it stays anchored to the top post without
         needing its own parameter.
 
@@ -2382,15 +2376,12 @@ class RaidSummaryCog(commands.Cog):
         description="One-time bulk import: post a raid summary per WCL report, oldest first (moderator only)",
     )
     @app_commands.describe(
-        tier="Which tier these reports belong to",
+        tier="Which raid these reports are for",
         raid_type="Main raid or alt/fun raid",
         reports=f"Ordered WCL report links/codes, OLDEST FIRST, separated by spaces/commas/newlines (max {MAX_BULK_REPORTS})",
     )
+    @app_commands.autocomplete(tier=raid_autocomplete)
     @app_commands.choices(
-        tier=[
-            app_commands.Choice(name=config.CURRENT_TIER["name"], value=config.CURRENT_TIER["name"]),
-            app_commands.Choice(name=config.PREVIOUS_TIER["name"], value=config.PREVIOUS_TIER["name"]),
-        ],
         raid_type=[
             app_commands.Choice(name="Main Raid", value="main"),
             app_commands.Choice(name="Alt Raid", value="alt"),
@@ -2489,13 +2480,8 @@ class RaidSummaryCog(commands.Cog):
         name="raidsummary-refresh-cache",
         description="Re-fetch already-imported reports from WCL to pick up a fight-filtering change (moderator only)",
     )
-    @app_commands.describe(tier="Which tier's already-imported reports to refresh")
-    @app_commands.choices(
-        tier=[
-            app_commands.Choice(name=config.CURRENT_TIER["name"], value=config.CURRENT_TIER["name"]),
-            app_commands.Choice(name=config.PREVIOUS_TIER["name"], value=config.PREVIOUS_TIER["name"]),
-        ],
-    )
+    @app_commands.describe(tier="Which raid's already-imported reports to refresh")
+    @app_commands.autocomplete(tier=raid_autocomplete)
     async def raidsummary_refresh_cache(self, interaction: discord.Interaction, tier: str):
         if not await member_is_moderator(interaction.guild, interaction.user.id):
             await interaction.response.send_message("Only moderators can refresh the report cache.", ephemeral=True)
@@ -2704,8 +2690,8 @@ class RaidSummaryCog(commands.Cog):
             tier_data = self._resolve_tier(record["header_ctx"]["tier_name"])
         except ValueError:
             await interaction.followup.send(
-                f"Couldn't resolve this post's tier (`{record['header_ctx'].get('tier_name')}`) against "
-                "config/deployment.py's current CURRENT_TIER/PREVIOUS_TIER.", ephemeral=True,
+                f"This post's raid (`{record['header_ctx'].get('tier_name')}`) isn't one of the raids that count "
+                "now (dashboard: Settings, Raid tiers).", ephemeral=True,
             )
             return
 
@@ -2759,16 +2745,11 @@ class RaidSummaryCog(commands.Cog):
         description="Fold 2+ already-imported reports into ONE raid week for /tier-recap (moderator only)",
     )
     @app_commands.describe(
-        tier="Which tier these reports belong to",
+        tier="Which raid these reports are for",
         reports="The WCL report links/codes to merge into one week, separated by spaces/commas/newlines",
         reconstruct_post="Also consolidate their separate #raid-summary posts into ONE thread (default: yes)",
     )
-    @app_commands.choices(
-        tier=[
-            app_commands.Choice(name=config.CURRENT_TIER["name"], value=config.CURRENT_TIER["name"]),
-            app_commands.Choice(name=config.PREVIOUS_TIER["name"], value=config.PREVIOUS_TIER["name"]),
-        ],
-    )
+    @app_commands.autocomplete(tier=raid_autocomplete)
     async def raidsummary_merge_weeks(self, interaction: discord.Interaction, tier: str, reports: str,
                                        reconstruct_post: bool = True):
         if not await member_is_moderator(interaction.guild, interaction.user.id):

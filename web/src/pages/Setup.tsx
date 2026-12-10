@@ -65,8 +65,8 @@ const STEPS: Step[] = [
     title: "WarcraftLogs",
     icon: KeyRound,
     intro:
-      "API keys and your realm, used for applications, the guild roster, raid summaries and attendance. Keys are stored encrypted and never shown again after saving.",
-    keys: ["SERVER_REGION", "SERVER_SLUG", "GUILD_NAME"],
+      "API keys and your guild on WarcraftLogs, used for parses on applications, raid summaries and attendance. Keys are stored encrypted and never shown again after saving.",
+    keys: ["SERVER_REGION", "WARCRAFTLOGS_SITE", "WARCRAFTLOGS_GUILD_ID"],
   },
   {
     id: "features",
@@ -84,7 +84,7 @@ const REQUIRED_STEP: Record<string, string> = {
   ANNOUNCEMENT_SANDBOX_CHANNEL_ID: "channels",
   ATTENDANCE_CHANNEL_ID: "channels",
   RAID_SUMMARY_FORUM_CHANNEL_ID: "channels",
-  SERVER_SLUG: "warcraftlogs",
+  WARCRAFTLOGS_GUILD_ID: "warcraftlogs",
   WCL_CLIENT_ID: "warcraftlogs",
 };
 

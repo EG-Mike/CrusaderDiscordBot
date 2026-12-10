@@ -38,7 +38,8 @@ from discord.ext import commands
 import bot_messages
 import config
 import icons
-from wcl_client import extract_report_code as _extract_report_code
+import raids
+from wcl_client import extract_report_code as _extract_report_code, report_url
 from permissions import member_is_moderator
 
 log = logging.getLogger("wow-apply-bot.attendance")
@@ -393,8 +394,6 @@ class AttendanceCog(commands.Cog):
         self.attendance_channel_id = config.ATTENDANCE_CHANNEL_ID
         self.fresh_role_id = config.FRESH_ROLE_ID
         self.mod_role_id = config.MOD_ROLE_ID
-        self.server_slug = config.SERVER_SLUG
-        self.server_region = config.SERVER_REGION
 
         # Optional - every overview refresh that has a real acting user/
         # label (button click, /checkattendance run, or cogs/raid_logs.py's
@@ -515,7 +514,8 @@ class AttendanceCog(commands.Cog):
         if cache is not None and key in cache:
             return cache[key]
         try:
-            char = await self.bot.wcl.get_character(character_name, self.server_slug, self.server_region)
+            where = raids.server()
+            char = await self.bot.wcl.get_character(character_name, where["slug"], where["region"])
         except Exception:
             log.exception("WCL class lookup failed for %s", character_name)
             char = None
@@ -579,7 +579,7 @@ class AttendanceCog(commands.Cog):
                 marker = "🔸" if entry["id"] in in_window_ids else "▫️"
                 lines.append(
                     f"{marker} **#{entry['id']}** — {entry['date']} · {entry['tier']} · "
-                    f"[Log](https://fresh.warcraftlogs.com/reports/{entry['report_code']})"
+                    f"[Log]({report_url(entry['report_code'])})"
                 )
             chunks, truncated = _chunk_lines_for_embed_fields(lines)
             for i, chunk in enumerate(chunks[:24]):
