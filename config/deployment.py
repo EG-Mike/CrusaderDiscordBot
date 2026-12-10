@@ -933,35 +933,31 @@ EXCLUDED_TRASH_FIGHT_NAMES = set()
 # blocks the summary) - a warning is logged so it's easy to spot.
 RAID_TIER_BANNERS = {}
 
-# Forum tags the raid-summary forum channel already has, auto-applied to
-# every new thread. Two matching schemes are used side by side:
-#   - Clear-status tags below are matched by NAME (case-insensitive)
-#     against whatever tags exist in the channel - no fixed ID was given
-#     for these, so create tags named exactly "Full Clear"/"Progress" in
-#     the forum channel's settings.
-#   - Raid tags: TIER_TAG_IDS (raid name -> tag ID) when set, else a tag
-#     named exactly like the raid (e.g. "Hyjal Summit").
-#   - Raid-type tags (RAID_TYPE_TAG_IDS) are matched by exact Discord tag
-#     ID, so they need updating if the tags are deleted and recreated.
-# Either way, the bot never creates/edits forum tags itself (that's server
-# structure, left to a moderator) - a tag that doesn't exist/match is
-# silently skipped rather than blocking the post.
+# Forum tags of the raid-summary forum (forum_tags.py): each summary gets
+# a raid tag, a full clear / progress tag and a main / alt tag. Which forum
+# tag is which is picked on the dashboard (Settings, Raid summaries);
+# without a pick, a tag named like the raid, like CLEAR_STATUS_TAG_NAMES,
+# or "Main raid" / "Alt raid". TIER_TAG_IDS and RAID_TYPE_TAG_IDS are the
+# tag IDs of before the dashboard picker, still read when nothing is
+# picked. A tag that doesn't exist is skipped, never blocks a post.
 CLEAR_STATUS_TAG_NAMES = {
     "full_clear": "Full Clear",
     "progress": "Progress",
 }
 
-# Raid name -> forum tag ID (see the note above CLEAR_STATUS_TAG_NAMES).
-# Empty: tags named like the raid.
+# Raid name -> forum tag ID (older setting; see above).
 TIER_TAG_IDS = {}
 
-# Main-raid vs. alt/fun-raid -> forum tag ID - which one applies is a
-# moderator's call per raid (there's no way to infer it from WCL data), so
-# /raidsummary's `raid_type` option picks between these two keys.
+# "main" / "alt" -> forum tag ID (older setting; see above).
 RAID_TYPE_TAG_IDS = {
     "main": 1542313205521580082,
     "alt": 1542313324262334474,
 }
+
+# Create the forum tags that are missing (needs Manage Channels on the
+# forum): before a summary is posted, and every hour for the raids that
+# count. Discord allows 20 tags per forum.
+RAID_SUMMARY_CREATE_TAGS = True
 
 
 

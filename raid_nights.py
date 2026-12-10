@@ -534,11 +534,13 @@ def clear_ended(night_id: int) -> dict:
     return require(night_id)
 
 
-def set_summary(night_id: int, *, url: Optional[str] = None, error: Optional[str] = None):
-    """The night's raid summary was posted (`url`) or couldn't be (`error`)."""
+def set_summary(night_id: int, *, url: Optional[str] = None, error: Optional[str] = None,
+                warning: Optional[str] = None):
+    """The night's raid summary was posted (`url`, with a `warning` such as
+    missing forum tags) or couldn't be (`error`)."""
     if url:
-        db.execute("UPDATE raid_nights SET summary_url = ?, summary_at = ?, summary_error = NULL WHERE id = ?",
-                   (url, now_iso(), int(night_id)))
+        db.execute("UPDATE raid_nights SET summary_url = ?, summary_at = ?, summary_error = ? WHERE id = ?",
+                   (url, now_iso(), warning[:300] if warning else None, int(night_id)))
     else:
         db.execute("UPDATE raid_nights SET summary_error = ? WHERE id = ?", ((error or "")[:300], int(night_id)))
     changed(night_id)

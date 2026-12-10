@@ -171,13 +171,14 @@ from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 import config
 import guild_time
 import gear
 import icons
 import gargul_loot
+import forum_tags
 import raid_nights
 import raids
 from wcl_client import extract_report_code as _extract_report_code, report_url
@@ -666,6 +667,7 @@ class RaidSummaryCog(commands.Cog):
         # and per-message Edit/Add-Loot data into the same file as
         # applications/attendance/announcements.
         self.store = ApplicationStore(path="raid_summary_store.json")
+        self._tags_problem: Optional[str] = None  # the last reason forum tags couldn't be created
 
     async def cog_load(self):
         # Registers both buttons' custom_ids so they keep working across
@@ -675,6 +677,11 @@ class RaidSummaryCog(commands.Cog):
         dummy = discord.ui.LayoutView(timeout=None)
         self._add_action_buttons(dummy)
         self.bot.add_view(dummy)
+        if not self._tags_loop.is_running():
+            self._tags_loop.start()
+
+    def cog_unload(self):
+        self._tags_loop.cancel()
 
     # --- permission check (self-contained, same as other cogs) -----------
 
@@ -849,32 +856,47 @@ class RaidSummaryCog(commands.Cog):
         filename = os.path.basename(path)
         return f"attachment://{filename}", discord.File(path, filename=filename)
 
-    def _resolve_applied_tags(self, forum_channel: discord.ForumChannel, tier_name: str,
-                               clear_status_value: str, raid_type_value: str) -> list:
-        """
-        Raid tags by Discord tag ID (config.TIER_TAG_IDS) or else by the
-        raid's name, raid-type tags by ID (RAID_TYPE_TAG_IDS); the clear-status tag is
-        matched by name (config.CLEAR_STATUS_TAG_NAMES - no fixed ID was
-        given for those). Either way, a tag that isn't actually present in
-        this forum channel right now is silently skipped rather than
-        failing the post - see the comment above CLEAR_STATUS_TAG_NAMES.
-        """
-        available_by_id = {t.id: t for t in forum_channel.available_tags}
-        wanted_ids = []
-        if tier_name in config.TIER_TAG_IDS:
-            wanted_ids.append(int(config.TIER_TAG_IDS[tier_name]))
-        else:  # a tag named like the raid
-            wanted_ids += [t.id for t in forum_channel.available_tags if t.name.lower() == tier_name.lower()]
-        if raid_type_value in config.RAID_TYPE_TAG_IDS:
-            wanted_ids.append(int(config.RAID_TYPE_TAG_IDS[raid_type_value]))
-        applied = [available_by_id[tid] for tid in wanted_ids if tid in available_by_id]
+    async def _summary_tags(self, forum_channel: discord.ForumChannel, tier_data: dict, clear_status: str,
+                            raid_type: str):
+        """(tags to apply, names of tags the forum lacks): see forum_tags.py.
+        Missing tags are created first when RAID_SUMMARY_CREATE_TAGS is on;
+        a tag that still can't be found leaves the post without it."""
+        wanted = forum_tags.slots_for(tier_data, clear_status, raid_type)
+        tags, missing = forum_tags.applied(forum_channel, wanted)
+        if missing and config.RAID_SUMMARY_CREATE_TAGS:
+            try:
+                made = await forum_tags.create_missing(forum_channel, wanted)
+                tags, missing = forum_tags.applied(made["forum"], wanted)
+            except forum_tags.ForumTagError as exc:
+                log.warning("Couldn't create the raid summary's forum tags: %s", exc)
+        return tags, [s["name"] for s in missing]
 
-        clear_status_name = config.CLEAR_STATUS_TAG_NAMES.get(clear_status_value, "").lower()
-        applied += [
-            t for t in forum_channel.available_tags
-            if t.name.lower() == clear_status_name and t.id not in wanted_ids
-        ]
-        return applied
+    async def ensure_forum_tags(self) -> Optional[dict]:
+        """Creates the forum tags of every raid that counts (and the fixed
+        ones) that are missing; None when there's no forum."""
+        forum = self.bot.get_channel(int(self.forum_channel_id or 0))
+        if not isinstance(forum, discord.ForumChannel):
+            return None
+        return await forum_tags.create_missing(forum, forum_tags.slots())
+
+    @tasks.loop(hours=1)
+    async def _tags_loop(self):
+        if not config.RAID_SUMMARY_CREATE_TAGS:
+            return
+        try:
+            await self.ensure_forum_tags()
+        except forum_tags.ForumTagError as exc:
+            if str(exc) != self._tags_problem:  # said once, not every hour
+                log.warning("Raid summary forum tags: %s", exc)
+            self._tags_problem = str(exc)
+        except Exception:
+            log.exception("Checking the raid summary forum tags failed")
+        else:
+            self._tags_problem = None
+
+    @_tags_loop.before_loop
+    async def _before_tags_loop(self):
+        await self.bot.wait_until_ready()
 
     def _name_icon(self, guild: discord.Guild, class_name) -> str:
         """A class icon (app emoji, same source as /checkattendance's
@@ -1936,7 +1958,7 @@ class RaidSummaryCog(commands.Cog):
         if not content["ok"]:
             return content
 
-        applied_tags = self._resolve_applied_tags(forum_channel, tier_data["name"], clear_status, raid_type)
+        applied_tags, missing_tags = await self._summary_tags(forum_channel, tier_data, clear_status, raid_type)
         thread_name = thread_name_override or f"{tier_data['name']} — {content['report_date']}"
         pages = content["page_views"]
         try:
@@ -1999,9 +2021,14 @@ class RaidSummaryCog(commands.Cog):
         # however it was posted.
         night_report = raid_nights.find_report(report_code)
         if night_report is not None:
-            raid_nights.set_summary(night_report["night_id"], url=thread.jump_url)
+            raid_nights.set_summary(night_report["night_id"], url=thread.jump_url,
+                                    warning=("Posted without the forum tags " + ", ".join(missing_tags) + "."
+                                             if missing_tags else None))
 
-        return {"ok": True, "thread": thread}
+        if missing_tags:
+            log.warning("The raid summary of %s was posted without the forum tags %s: create them in the forum or "
+                        "pick them on the dashboard (Settings, Raid summaries).", report_code, ", ".join(missing_tags))
+        return {"ok": True, "thread": thread, "missing_tags": missing_tags}
 
     async def post_automatically(self, report_code: str, zone_id, raid_type: str) -> dict:
         """Posts a finished raid night's summary without a moderator

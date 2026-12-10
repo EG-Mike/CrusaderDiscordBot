@@ -274,7 +274,9 @@ class RaidLogsCog(commands.Cog):
             raid_nights.set_summary(night_id, error=result["error"])
             raise RaidNightError(result["error"])
         url = result["thread"].jump_url
-        raid_nights.set_summary(night_id, url=url)
+        missing = result.get("missing_tags") or []
+        raid_nights.set_summary(night_id, url=url,
+                                warning="Posted without the forum tags " + ", ".join(missing) + "." if missing else None)
         await self._tell_moderators(bot_messages.text("raid_summary_posted", link=url, **self._raid_values(night)))
         await self.show(night_id)
         return raid_nights.require(night_id)
