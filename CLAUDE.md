@@ -195,7 +195,12 @@ version or raid tier is a configuration change.
   `RaidLogsCog.post_summary` (`RaidSummaryCog.post_automatically`: no
   loot, clear status from the kills; the night keeps `summary_url`, set
   however the summary is posted). Notices are the "raid_summary_*" bot
-  messages. `cogs/raid_logs.py` takes only report
+  messages. Summary forum tags: `forum_tags.py` (a raid / clear status /
+  main-alt tag per summary; picked on the Forum tags panel of Settings,
+  Raid summaries, stored in `meta`, else the older ID settings, else by
+  name; missing ones created with `RAID_SUMMARY_CREATE_TAGS`, at most 20
+  per forum; a summary posted without one says so on its night).
+  `cogs/raid_logs.py` takes only report
   links from the webhook channel (`RAID_LOGS_CHANNEL_ID`), reads the rest
   with `wcl.get_report_info` (1 point), keeps one message per night in
   `RAID_LOGS_REPOST_CHANNEL_ID`, and holds the interaction-free actions

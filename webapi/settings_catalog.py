@@ -105,6 +105,10 @@ HIDDEN: Dict[str, str] = {
     "TRACKED_ABILITY_ICON_EMOJI": "emoji library does this",
     "TOP_INTERRUPTERS_ICON_EMOJI": "emoji library does this",
     "TOP_DISPELLERS_ICON_EMOJI": "emoji library does this",
+    # Forum tag IDs of before the forum tags panel (Settings, Raid summaries),
+    # where they're picked now; still read when nothing is picked there.
+    "TIER_TAG_IDS": "picked on the forum tags panel",
+    "RAID_TYPE_TAG_IDS": "picked on the forum tags panel",
 }
 
 LOG_LEVELS = [("DEBUG", "Debug (very detailed)"), ("INFO", "Normal"), ("WARNING", "Warnings and errors"),
@@ -349,13 +353,14 @@ CATALOG: Dict[str, Entry] = {
     "TRACKED_BOSS_ONLY_ABILITIES": Entry("raid_summary", "Boss-only uptimes",
                                          "Tracked abilities whose uptime is only shown for boss fights.",
                                          widget="text_list"),
-    "CLEAR_STATUS_TAG_NAMES": Entry("raid_summary", "Clear-status forum tags",
-                                    "Names of the forum tags for a full clear and for progress.", advanced=True),
-    "TIER_TAG_IDS": Entry("raid_summary", "Raid forum tags",
-                          "Forum tag ID per raid name. Empty: the tag named like the raid, e.g. Hyjal Summit.",
-                          advanced=True),
-    "RAID_TYPE_TAG_IDS": Entry("raid_summary", "Raid type forum tags", "Forum tag ID for main and alt raids.",
-                               advanced=True),
+    "CLEAR_STATUS_TAG_NAMES": Entry("raid_summary", "Clear-status tag names",
+                                    "The names the full clear and progress tags are found by, or created with, "
+                                    "when none is picked above.", advanced=True),
+    "RAID_SUMMARY_CREATE_TAGS": Entry(
+        "raid_summary", "Create missing forum tags",
+        "The bot creates the forum tags a summary needs when the forum doesn't have them: one per raid that counts, "
+        "Full clear / Progress and Main raid / Alt raid. It needs the Manage Channels permission on the forum. "
+        "Discord allows 20 tags per forum; the bot never deletes tags."),
     "RAID_TIER_BANNERS": Entry("raid_summary", "Tier banners", "Banner image per raid name (a file on the server, or a web address).",
                                advanced=True),
     "TRACKED_POTION_BUFF_SPELL_IDS": Entry("raid_summary", "Potions counted",

@@ -261,9 +261,8 @@ Every poll carries the footer from `config.POLL_FOOTER`.
    prefixed with that character's class icon (same icon source as
    `/checkattendance`'s roster; pet/summon entries are filtered out of
    roster composition specifically, since WCL's data can include them).
-   It auto-applies forum tags: tier and main/alt-raid by exact tag ID
-   (`config.TIER_TAG_IDS` / `RAID_TYPE_TAG_IDS`), clear-status by name
-   (`config.CLEAR_STATUS_TAG_NAMES`).
+   It applies three forum tags: the raid, full clear or progress, and main
+   or alt raid (see "Raid summary forum" below).
 3. **Loot** is always its own separate message (normally the 2nd one) as a
    compact list - one line per item: a real item icon (see below) + a
    clickable Wowhead-linked name + who won it. Never a wall of text mixed
@@ -692,17 +691,20 @@ which is why the DM also includes a plain-text fallback instruction.
 ### 10. Raid summary forum (optional, for `/raidsummary`)
 
 1. Create a **Forum channel** (not a text channel) for raid recaps.
-2. In that channel's settings, add: two tags for the tiers (e.g.
-   `BT/Hyjal`, `SSC/TK`), two for main vs. alt/fun raids (e.g. `Mainraid`,
-   `Altraid`), and two for clear status (`Full Clear`, `Progress`). The
-   bot only applies tags that already exist here - it never creates or
-   edits forum tags itself. A raid's tag is the tag named like the raid
-   (e.g. `Hyjal Summit`), or the tag ID set per raid in
-   `config.TIER_TAG_IDS`; main/alt tags are matched by exact Discord tag ID
-   (`config.RAID_TYPE_TAG_IDS`: enable Developer Mode, right-click each tag,
-   Copy ID). Clear-status tags
-   are matched by name instead (`config.CLEAR_STATUS_TAG_NAMES`), so those
-   two just need to be named exactly `Full Clear`/`Progress`.
+2. **Forum tags**: each summary gets a tag for its raid, one for full
+   clear or progress, and one for main or alt raid. Which forum tag is which
+   is shown and picked at the top of Settings, Raid summaries ("Forum
+   tags"); "Automatic" finds the tag by its name (the raid's name, `Full
+   Clear` / `Progress`, `Main raid` / `Alt raid`). With "Create missing forum
+   tags" on (the default) the bot creates the tags the forum lacks, before a
+   summary is posted and every hour for the raids that count, and remembers
+   them by ID, so renaming a tag or giving it an emoji afterwards is fine.
+   It needs **Manage Channels** on the forum for that; without it, create
+   the tags yourself. Discord allows 20 tags per forum: when it's full, the
+   summary is posted without the missing tag, the System log says so, and
+   so does the raid night on the Raid nights page. The bot never deletes
+   tags. (Tag IDs set before this panel existed are still used until you
+   pick another tag.)
 3. Set `RAID_SUMMARY_FORUM_CHANNEL_ID` in `.env` to that channel's ID.
 4. The "guild rank" section needs your guild on WarcraftLogs (step 5).
 5. Optionally set a banner per tier in `config.RAID_TIER_BANNERS` - either a

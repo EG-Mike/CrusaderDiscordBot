@@ -42,7 +42,7 @@ import secret_store
 import system_log
 from webapi import (
     access, announcements_api, applications_api, auction_api, auth, bot_messages_api, branding_api, common, crafting_api, emoji_api,
-    game_api, integrations, lookup_api, maintenance_api, name_tags_api, notifications_api, polls_api, raids_api, rank_sync_api, roster_api,
+    forum_tags_api, game_api, integrations, lookup_api, maintenance_api, name_tags_api, notifications_api, polls_api, raids_api, rank_sync_api, roster_api,
 )
 from webapi import settings as settings_api
 
@@ -882,6 +882,7 @@ def create_app(bot) -> web.Application:
     bot_messages_api.register(app)
     emoji_api.register(app)
     notifications_api.register(app)
+    forum_tags_api.register(app)
     maintenance_api.register(app)
     polls_api.register(app)
     game_api.register(app)

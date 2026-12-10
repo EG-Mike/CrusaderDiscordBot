@@ -7,6 +7,7 @@ import { SettingRow } from "../components/SettingRow";
 import { GuildPanel } from "../components/GuildPanel";
 import { Integrations } from "../components/Integrations";
 import { NotificationsPanel } from "../components/NotificationsPanel";
+import { ForumTagsPanel } from "../components/ForumTagsPanel";
 import { RestartButton } from "../components/Restart";
 import { Button, EmptyState, SectionHeader, Skeleton, Toggle, cx } from "../components/ui";
 
@@ -20,7 +21,7 @@ interface SettingsResponse {
 type Filter = "all" | "changed" | "pending";
 
 // Groups with their own panel above (or instead of) their settings.
-const PANELS = new Set(["guild", "api_keys", "notifications", "setup"]);
+const PANELS = new Set(["guild", "api_keys", "notifications", "setup", "raid_summary"]);
 const ADVANCED_KEY = "settings.showAdvanced";
 
 function readAdvanced() {
@@ -159,7 +160,7 @@ export default function SettingsPage() {
   const groupInfo = (id: string) => data?.groups.find((g) => g.id === id);
 
   const panel = (id: string) =>
-    id === "guild" ? <GuildPanel /> : id === "notifications" ? <NotificationsPanel /> : id === "setup" ? <SetupPanel /> : id === "api_keys" ? <Integrations /> : null;
+    id === "guild" ? <GuildPanel /> : id === "notifications" ? <NotificationsPanel /> : id === "raid_summary" ? <ForumTagsPanel /> : id === "setup" ? <SetupPanel /> : id === "api_keys" ? <Integrations /> : null;
 
   const rows = (list: Setting[]) => (
     <div className="space-y-3">

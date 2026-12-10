@@ -404,6 +404,12 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
           {canSummarize && !night.summary_url && night.summary_error && (
             <p className="text-2xs text-crimson">The bot couldn't post it: {night.summary_error}</p>
           )}
+          {canSummarize && night.summary_url && night.summary_error && (
+            <p className="text-2xs text-warn">
+              {night.summary_error}{" "}
+              <SettingsLink to="/settings?group=raid_summary#forum-tags" className="text-gold hover:underline">Check the forum tags</SettingsLink>
+            </p>
+          )}
           {night.status === "open" && night.kind === "untagged" && night.suggestion && (
             <Suggestion night={night} list={list} busy={busy === "tag"} onTag={(kind) => act("tag", { kind }, `Tagged ${KIND_LABEL[kind].toLowerCase()}.`)} />
           )}

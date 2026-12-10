@@ -1012,7 +1012,8 @@ export interface RaidNight {
   /** Its raid summary's post, however it was posted. */
   summary_url: string | null;
   summary_at: string | null;
-  /** Why the bot couldn't post the summary itself. */
+  /** Why the bot couldn't post the summary itself; with summary_url, what's
+   *  wrong with the posted one (e.g. forum tags it lacks). */
   summary_error: string | null;
   /** What happens once it's finished (main and alt raids). */
   after: "nothing" | "prompt" | "post" | null;
