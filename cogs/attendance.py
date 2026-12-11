@@ -336,20 +336,22 @@ class AttendanceCog(commands.Cog):
     def render_raids(self) -> discord.Embed:
         window = int(config.ATTENDANCE_WINDOW or 0)
         counted = raid_nights.main_window(window)
-        counted_ids = {n["id"] for n in counted}
-        older = [n for n in raid_nights.recent(window + OLDER_RAIDS_SHOWN, kind="main", status="processed")
+        counted_ids = {i for n in counted for i in n["night_ids"]}
+        older = [n for n in raid_nights.recent(window * 3 + OLDER_RAIDS_SHOWN, kind="main", status="processed")
                  if n["id"] not in counted_ids][:OLDER_RAIDS_SHOWN]
-        players = raid_nights.players_for([n["id"] for n in counted + older])
+        players = {**raid_nights.players_for([n["id"] for n in older]), **raid_nights.evening_players(counted)}
         embed = discord.Embed(
             title="📋 Main raids",
-            description=(f"The last **{window}** finished main raids count (🔸). Tag a raid **Main raid** in the "
+            description=(f"The last **{window}** evenings with a finished main raid count (🔸); main raids of the "
+                         "same evening count as one. Tag a raid **Main raid** in the "
                          "raid-log channel and it's added when it's finished. **Add log** is for a raid that "
                          "wasn't posted there; **Remove log** stops one counting."),
             color=discord.Color.blurple())
 
         def line(night, mark):
             link = f" · [log]({_url(night)})" if night["reports"] else ""
-            return f"{mark} **#{night['id']}** {raid_nights.label(night)} · {len(players.get(night['id']) or {})} players{link}"
+            ids = " ".join(f"#{i}" for i in night.get("night_ids") or [night["id"]])
+            return f"{mark} **{ids}** {raid_nights.label(night)} · {len(players.get(night['id']) or {})} players{link}"
 
         embed.add_field(name="Counted", value=_fit([line(n, "🔸") for n in reversed(counted)]) if counted
                         else "No finished main raids yet.", inline=False)
@@ -362,7 +364,7 @@ class AttendanceCog(commands.Cog):
         nights = overview["nights"]
         embed = discord.Embed(
             title="📊 Attendance overview",
-            description=(f"Over the last **{len(nights)}** main raids; **{overview['min_attended']}** of "
+            description=(f"Over the last **{len(nights)}** main raid evenings; **{overview['min_attended']}** of "
                          f"{overview['window']} are needed for Regular. Role changes are up to you: this is a "
                          "discussion aid.\n⚠️ = no character linked, matched by nickname (`/character`)."),
             color=discord.Color.blurple())

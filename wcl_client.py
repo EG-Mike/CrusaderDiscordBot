@@ -410,6 +410,23 @@ query ReportInfo($code: String!) {
 }
 """
 
+# A report's info plus its fights with who was in them and where they
+# happened (about three points): enough to split a log that covers several
+# raids into one piece per raid (raid_nights.py). gameZone is the in-game
+# map, not the WarcraftLogs zone; the boss fights' encounter ids say which
+# raid a map belongs to.
+REPORT_FIGHTS_QUERY = """
+query ReportFights($code: String!) {
+  reportData {
+    report(code: $code) {
+      title startTime endTime zone { id name } owner { name }
+      fights { id encounterID kill startTime endTime gameZone { id } friendlyPlayers }
+      masterData { actors(type: "Player") { id name } }
+    }
+  }
+}
+"""
+
 RATE_LIMIT_FIELDS = "rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }"
 
 
@@ -1224,6 +1241,36 @@ class WarcraftLogsClient:
         return {"title": report.get("title"), "owner": (report.get("owner") or {}).get("name"),
                 "zone_id": zone.get("id"), "zone_name": zone.get("name"),
                 "start_ms": report.get("startTime"), "end_ms": report.get("endTime")}
+
+    async def get_report_fights(self, report_code: str) -> Optional[dict]:
+        """get_report_info() plus "fights": [{"id", "encounter_id" (0 for
+        trash), "kill", "start_ms", "end_ms" (epoch ms), "map_id" (in-game
+        map, or None), "players": [names]}], excluded encounters and trash
+        (EXCLUDED_ENCOUNTER_IDS) left out. None when WarcraftLogs has no
+        such report. Never cached: it's read to follow a live log."""
+        data = await self._query(REPORT_FIGHTS_QUERY, {"code": report_code})
+        report = (data.get("reportData") or {}).get("report")
+        if not report:
+            return None
+        zone = report.get("zone") or {}
+        start = report.get("startTime") or 0
+        names = {a["id"]: a["name"] for a in ((report.get("masterData") or {}).get("actors") or [])
+                 if a.get("name")}
+        excluded = set(config.EXCLUDED_ENCOUNTER_IDS or [])
+        fights = []
+        for f in report.get("fights") or []:
+            encounter = f.get("encounterID") or 0
+            if encounter and encounter in excluded:
+                continue
+            fights.append({
+                "id": f.get("id"), "encounter_id": encounter, "kill": bool(f.get("kill")),
+                "start_ms": start + (f.get("startTime") or 0), "end_ms": start + (f.get("endTime") or 0),
+                "map_id": (f.get("gameZone") or {}).get("id"),
+                "players": sorted({names[i] for i in f.get("friendlyPlayers") or [] if i in names}),
+            })
+        return {"title": report.get("title"), "owner": (report.get("owner") or {}).get("name"),
+                "zone_id": zone.get("id"), "zone_name": zone.get("name"),
+                "start_ms": report.get("startTime"), "end_ms": report.get("endTime"), "fights": fights}
 
     def summary_is_older_than(self, report_code: str, end_ms: Optional[int]) -> bool:
         """True when the cached summary of a report was read before the

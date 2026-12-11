@@ -295,6 +295,12 @@ CATALOG: Dict[str, Entry] = {
         "raid_logs", "Same raid when logs start within",
         "Logs of the same raid started this close together go on one raid night (several people logging).",
         unit="minutes", advanced=True),
+    "RAID_LOG_SAME_RAID_OVERLAP": Entry(
+        "raid_logs", "Same raid group when players overlap",
+        "A log that covers several raids (for example everyone in Onyxia, then two Hyjal groups) is split per "
+        "raid. Each part joins the raid night of that raid and day it shares at least this share of players "
+        "with; otherwise it gets a raid night of its own.",
+        unit="%", advanced=True),
 
     "RAID_MAIN_DAYS": Entry(
         "raid_logs", "Main raid days",

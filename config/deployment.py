@@ -723,6 +723,13 @@ RAID_LOG_AUTO_SUMMARIZE_TIME = "23:59"
 # logging) go on one raid night.
 RAID_LOG_DUPLICATE_WINDOW_MINUTES = 20
 
+# A log often runs all evening and covers several raids (e.g. Onyxia with
+# everyone, then two Hyjal groups). Each log is cut per raid and every
+# piece joins the raid night of the same raid and date whose players it
+# shares at least this percentage of (of the smaller group); otherwise it
+# starts a night of its own.
+RAID_LOG_SAME_RAID_OVERLAP = 50
+
 # When the main raids are: weekdays ("mon".."sun") and the window their
 # first log starts in ("HH:MM", GUILD_TIMEZONE). A night of a current raid
 # (RAID_ZONE_IDS) on such a day and time is suggested as Main raid, one at

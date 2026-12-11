@@ -152,13 +152,19 @@ function MoveDialog({
   const toast = useToast();
   const [target, setTarget] = useState<string>("new");
   const [busy, setBusy] = useState(false);
-  const options = nights.filter((n) => n.id !== from.id).slice(0, 20);
+  const report = from.reports.find((r) => r.code === code);
+  // A log with boss fights is cut per raid: its part here can only join a night of the same raid.
+  const sameRaid = !!report && report.fights > 0 && !!report.zone_name;
+  const options = nights
+    .filter((n) => n.id !== from.id && (!sameRaid || !n.zone_name || n.zone_name === report?.zone_name))
+    .slice(0, 20);
   useEffect(() => setTarget("new"), [code]);
   const move = async () => {
     setBusy(true);
     try {
       const r = await api.post<{ night: RaidNight; deleted: number | null }>(`/api/raids/reports/${code}/move`, {
         night_id: target === "new" ? null : Number(target),
+        from: from.id,
       });
       toast("ok", `Moved to ${r.night.label}${r.deleted ? "; the old raid night was empty and is gone" : ""}.`);
       onMoved(r.night.id);
@@ -174,7 +180,7 @@ function MoveDialog({
       open={code !== null}
       onClose={onClose}
       busy={busy}
-      title="Move this log"
+      title={report?.split ? `Move this log's ${report.zone_name ?? "raid"} part` : "Move this log"}
       actions={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -182,7 +188,11 @@ function MoveDialog({
         </>
       }
     >
-      <p className="mb-3 text-muted">Logs of one raid belong on one raid night. Move this one where it belongs:</p>
+      <p className="mb-3 text-muted">
+        {sameRaid
+          ? `Logs of one raid group belong on one raid night. Move this log's ${report?.zone_name} part where it belongs (only raid nights of ${report?.zone_name} are listed):`
+          : "Logs of one raid belong on one raid night. Move this one where it belongs:"}
+      </p>
       <div className="space-y-1.5">
         <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line px-3 py-2 hover:bg-raised/40">
           <input type="radio" name="target" className="accent-gold" checked={target === "new"} onChange={() => setTarget("new")} />
@@ -289,11 +299,12 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
     }
   };
 
+  const removingReport = night?.reports.find((r) => r.code === removing);
   const remove = async () => {
-    if (!removing) return;
+    if (!removing || !night) return;
     setBusy("remove");
     try {
-      const r = await api.del<{ deleted: number | null }>(`/api/raids/reports/${removing}`);
+      const r = await api.del<{ deleted: number | null }>(`/api/raids/reports/${removing}?night=${night.id}`);
       toast("ok", r.deleted ? "Log removed; the raid night had no other logs and is gone." : "Log removed.");
       setRemoving(null);
       onChanged();
@@ -434,7 +445,7 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
         </header>
         <ul className="divide-y divide-line">
           {night.reports.map((r) => {
-            const live = !r.end || r.end === r.start;
+            const live = !r.log_end || r.log_end === r.log_start;
             return (
               <li key={r.code} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 md:px-5">
                 <FileText className="h-4 w-4 shrink-0 text-faint" />
@@ -443,11 +454,16 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
                     {r.title || r.code}
                   </a>
                   {night.primary_code === r.code && night.reports.length > 1 && <Badge tone="gold" className="ml-2">most kills</Badge>}
+                  {r.split && (
+                    <Badge className="ml-2">{r.zone_name ?? "this raid"} part</Badge>
+                  )}
                   <div className="text-2xs text-faint">
                     {r.owner ? `Logged by ${r.owner}` : r.added_by ? `Added by ${r.added_by}` : "From the WarcraftLogs channel"}
                     {r.start && ` · ${time(r.start)}`}
                     {r.end && !live && `–${time(r.end)}`}
                     {r.zone_name && r.zone_name !== night.zone_name && ` · ${r.zone_name}`}
+                    {r.fights > 0 && ` · ${r.fights} ${r.fights === 1 ? "fight" : "fights"}`}
+                    {r.split && " · the log's other raids are on their own raid nights"}
                   </div>
                 </div>
                 {live && night.status === "open" && <Badge tone="info">live</Badge>}
@@ -525,7 +541,9 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
         }
       >
         <p className="text-muted">
-          The log is taken off this raid night (it stays on WarcraftLogs).{" "}
+          {removingReport?.split
+            ? `Only the log's ${removingReport.zone_name ?? "raid"} part is taken off this raid night; it stays on its other raid nights (and on WarcraftLogs).`
+            : "The log is taken off this raid night (it stays on WarcraftLogs)."}{" "}
           {night.reports.length === 1 ? "It's the night's only log, so the raid night goes too." : "Read the logs again afterwards to update the players."}
         </p>
       </Dialog>

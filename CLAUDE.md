@@ -179,15 +179,27 @@ version or raid tier is a configuration change.
   together (same local date and raid, started within
   `RAID_LOG_DUPLICATE_WINDOW_MINUTES`; moved by hand on the Raid nights
   page when that guesses wrong), tagged untagged/main/alt/other, status
-  open/processed/closed. Finishing stores who was in the boss kills
-  (`raid_night_players`: per name the most kills in any of the night's
-  logs), so attendance never asks WarcraftLogs again. Main and alt nights
+  open/processed/closed. A log covering several raids (Onyxia with
+  everyone, then two Hyjal groups) is cut per raid from its fights
+  (`wcl.get_report_fights`, about 3 points; `cut`: bosses by the encounter
+  lists of `raids.encounter_zones`, trash by in-game map) into pieces
+  (table `raid_night_pieces`, players and kills per piece); each new piece
+  is placed once (`_place`): the night of the same raid and date it shares
+  `RAID_LOG_SAME_RAID_OVERLAP` percent of players with, else the log's own
+  night while it has no pieces, else a new night. A night holds one raid;
+  `reports(night)` lists a log per piece on it (piece times, `split` when
+  the log is on other nights too); the log's own night follows its first
+  piece. Move/remove act on a log's piece on a given night (`from_night`);
+  a removed piece keeps `night_id` NULL so it isn't placed again.
+  Finishing stores who was in the boss kills (`raid_night_players`: per
+  name the most kills in any of the night's pieces), so attendance never
+  asks WarcraftLogs again. Main and alt nights
   finish on their own at `RAID_LOG_AUTO_SUMMARIZE_TIME`, the rest close;
   tagging a closed night opens it. The bot guesses the tag
   (`raid_nights.suggest`: current/previous raid, `RAID_MAIN_DAYS` and the
   main start window) and shows or sets it once (`RAID_LOG_AUTO_TAG`,
   `auto_tagged`); `RaidLogsCog.watch` reads running nights' logs every
-  `RAID_LOG_CHECK_MINUTES` (1 point each) and marks a night over after
+  `RAID_LOG_CHECK_MINUTES` (each log once, about 3 points, cut per raid) and marks a night over after
   `RAID_LOG_IDLE_MINUTES` without events (`ended_ms`), finishing main/alt
   ones (`RAID_LOG_FINISH_WHEN_OVER`) and re-reading an auto-finished night
   that went on. After finishing, per kind (`RAID_AFTER_MAIN` /
@@ -202,14 +214,15 @@ version or raid tier is a configuration change.
   per forum; a summary posted without one says so on its night).
   `cogs/raid_logs.py` takes only report
   links from the webhook channel (`RAID_LOGS_CHANNEL_ID`), reads the rest
-  with `wcl.get_report_info` (1 point), keeps one message per night in
+  with `wcl.get_report_fights`, keeps one message per night in
   `RAID_LOGS_REPOST_CHANNEL_ID`, and holds the interaction-free actions
   (`add_link`, `tag`, `reset`, `finish`, `recount`, `move_report`,
   `remove_report`) the dashboard calls too. `guild_time.py`: the guild's
   time zone (`GUILD_TIMEZONE`) for raid dates, the cutoff and times in
   messages.
 - `raid_attendance.py`: attendance over the last `ATTENDANCE_WINDOW`
-  finished main nights; who is who from the roster's links (every linked
+  evenings with finished main nights (`raid_nights.main_window`: main
+  nights of one date count as one; present in any, an excusal on any); who is who from the roster's links (every linked
   character, alts included; nickname fallback flagged), excusals per raid,
   members left out for a while (taking them back excuses the main raids
   finished meanwhile), and characters in the raids linked to nobody.
@@ -477,6 +490,10 @@ set in the dashboard.
   days and times, and end-of-raid detection from the logs' last event.
   Step 3 done: per raid type what happens after a raid (nothing, a
   moderator posts the summary, or the bot posts it without loot).
+  Several raids per log, part 1 done: logs cut per raid, pieces grouped
+  by players, attendance per evening. Part 2 (next): raid summaries of
+  one piece's fights only (until then the bot doesn't post a summary
+  itself when the night's main log is split).
   Still to look at on Forever data: Tier recap, Records, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the

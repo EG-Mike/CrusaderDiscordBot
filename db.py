@@ -484,6 +484,27 @@ _SCHEMA = [
         PRIMARY KEY (night_id, name)
     )
     """,
+    # One raid in one log (raid_nights.py): a live log often runs all
+    # evening (e.g. Onyxia, then one of two Hyjal groups), so each log is
+    # cut per raid and every piece joins the night of the players it shares
+    # most. night_id NULL: removed from its night by hand. players: names
+    # in any boss pull; kills: {name: boss kills} (JSON).
+    """
+    CREATE TABLE IF NOT EXISTS raid_night_pieces (
+        site       TEXT NOT NULL,
+        code       TEXT NOT NULL,
+        zone_id    INTEGER NOT NULL,
+        zone_name  TEXT,
+        night_id   INTEGER,
+        start_ms   INTEGER,
+        end_ms     INTEGER,
+        fights     INTEGER NOT NULL DEFAULT 0,
+        players    TEXT NOT NULL DEFAULT '[]',
+        kills      TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (site, code, zone_id)
+    )
+    """,
     # Attendance (raid_attendance.py): a member excused for one main raid
     # (counts as attended), and members left out of attendance for a while.
     """

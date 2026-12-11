@@ -11,8 +11,9 @@ attendance (raid_attendance.py, cogs/attendance.py).
   POST   /api/raids/{id}/recount             read a finished night's players again
   POST   /api/raids/{id}/summary             post a finished night's raid summary (without loot)
   POST   /api/raids/reports                  {"link", "night_id"?}: add a WarcraftLogs report
-  POST   /api/raids/reports/{code}/move      {"night_id": id or null (a night of its own)}
-  DELETE /api/raids/reports/{code}           take a report off its night
+  POST   /api/raids/reports/{code}/move      {"night_id": id or null (a night of its own), "from"?: night id}:
+                                             moves the log's part on "from" (default: the log's own night)
+  DELETE /api/raids/reports/{code}?night=id  take a log (its part on that night) off its night
   GET    /api/attendance                     the overview (no WarcraftLogs requests)
   POST   /api/attendance/excusals            {"night_id", "member_id", "reason"?}
   DELETE /api/attendance/excusals/{night_id}/{member_id}
@@ -103,6 +104,8 @@ def _night(bot, night: dict, players: Optional[dict] = None) -> dict:
         "message_url": message_url,
         "reports": [{"code": r["code"], "url": r["url"], "title": r["title"], "owner": r["owner"],
                      "zone_name": r["zone_name"], "start": _iso_ms(r["start_ms"]), "end": _iso_ms(r["end_ms"]),
+                     "log_start": _iso_ms(r.get("log_start_ms")), "log_end": _iso_ms(r.get("log_end_ms")),
+                     "fights": r.get("fights") or 0, "split": bool(r.get("split")),
                      "added_by": r["added_by"]} for r in night["reports"]],
     }
 
@@ -266,8 +269,9 @@ async def move_report(request):
     code = request.match_info["code"]
     try:
         body = await read_json(request)
-        target = body.get("night_id")
-        moved = await cog.move_report(code, int(target) if target else None)
+        target, source = body.get("night_id"), body.get("from")
+        moved = await cog.move_report(code, int(target) if target else None,
+                                      from_night=int(source) if source else None)
     except (BadRequest, RaidNightError) as exc:
         return error(str(exc), 400)
     except ValueError:
@@ -285,9 +289,12 @@ async def remove_report(request):
         return denied
     code = request.match_info["code"]
     try:
-        removed = await cog.remove_report(code)
+        source = request.query.get("night")
+        removed = await cog.remove_report(code, from_night=int(source) if source else None)
     except RaidNightError as exc:
         return error(str(exc), 404)
+    except ValueError:
+        return error("Unknown raid night.", 400)
     audit(request, "raids", "raids.report_removed", f"Took log {code} off its raid night",
           target=str(removed["from"]), details={"code": code, "night_id": removed["from"],
                                                 "night_deleted": bool(removed["deleted"])})

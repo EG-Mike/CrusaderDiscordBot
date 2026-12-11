@@ -177,6 +177,20 @@ def for_zone(zone_id) -> Optional[dict]:
     return next((t for t in all_tiers() if t["zone_id"] == zone_id), None)
 
 
+def encounter_zones() -> Dict[int, dict]:
+    """{boss encounter id: {"id", "name"} of its raid}, so the fights of one
+    log can be split per raid. A boss listed in several zones goes to a
+    counted raid first, then the newest zone."""
+    counted = _ids(config.RAID_ZONE_IDS) + _ids(config.RAID_PREVIOUS_ZONE_IDS)
+    ordered = sorted(zones(), key=lambda z: (z["id"] not in counted,
+                                             counted.index(z["id"]) if z["id"] in counted else 0, -z["id"]))
+    found: Dict[int, dict] = {}
+    for z in ordered:
+        for e in z.get("encounters") or []:
+            found.setdefault(int(e["id"]), {"id": z["id"], "name": z["name"]})
+    return found
+
+
 def zone_choices() -> List[tuple]:
     """(zone id, label) for the dashboard's raid pickers: zones with several
     bosses first (newest first), then the rest (single-boss raids, speed-run
