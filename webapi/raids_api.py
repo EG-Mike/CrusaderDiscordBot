@@ -7,6 +7,7 @@ attendance (raid_attendance.py, cogs/attendance.py).
                                              excusals
   POST   /api/raids/{id}/tag                 {"kind": "main"|"alt"|"other"}
   POST   /api/raids/{id}/reset               back to untagged (open nights)
+  POST   /api/raids/{id}/name                {"name": text or null}: a name to tell the night apart
   POST   /api/raids/{id}/finish              read the players, update attendance, post the summary button
   POST   /api/raids/{id}/recount             read a finished night's players again
   POST   /api/raids/{id}/summary             post a finished night's raid summary (without loot)
@@ -87,6 +88,7 @@ def _night(bot, night: dict, players: Optional[dict] = None) -> dict:
         message_url = f"https://discord.com/channels/{guild.id}/{night['channel_id']}/{night['message_id']}"
     return {
         "id": night["id"], "raid_date": night["raid_date"], "label": raid_nights.label(night),
+        "name": night.get("name"),
         "kind": night["kind"], "status": night["status"], "zone_name": night["zone_name"],
         "tagged_by": night["tagged_by"], "tagged_at": night["tagged_at"],
         "processed_by": night["processed_by"], "processed_at": night["processed_at"], "auto": bool(night["auto"]),
@@ -130,12 +132,11 @@ async def list_raids(request):
         return error("Unknown raid night.", 400)
     nights = raid_nights.recent(PAGE_SIZE + 1, before_id=before)
     counts = raid_nights.players_for([n["id"] for n in nights])
-    hour, minute = raid_nights.cutoff_time()
     return json_response({
         "nights": [_night(bot, n, counts.get(n["id"])) for n in nights[:PAGE_SIZE]],
         "more": len(nights) > PAGE_SIZE,
         "site": raids.site(),
-        "cutoff": f"{hour:02d}:{minute:02d}",
+        "cutoff": raid_nights.cutoff_text(),
         "timezone": raid_nights.guild_timezone().key,
         "auto_tag": raid_nights.auto_tag_mode(),
         "main_days": raid_nights.main_days(),
@@ -202,6 +203,13 @@ async def _night_action(request, action: str):
             kind = (await read_json(request)).get("kind")
             night = await cog.tag(night_id, kind, by=by)
             summary = f"Tagged {raid_nights.label(night)} as {raid_nights.KIND_LABELS[kind].lower()}"
+        elif action == "name":
+            name = (await read_json(request)).get("name")
+            if name is not None and not isinstance(name, str):
+                raise BadRequest("The name must be text.")
+            night = await cog.rename(night_id, name)
+            summary = (f"Renamed raid night {night_id} to {night['name']}" if night.get("name")
+                       else f"Gave raid night {night_id} its raid's name back")
         elif action == "reset":
             night = await cog.reset(night_id)
             summary = f"Reset the tag of {raid_nights.label(night)}"
@@ -224,6 +232,10 @@ async def _night_action(request, action: str):
 
 async def tag(request):
     return await _night_action(request, "tag")
+
+
+async def rename(request):
+    return await _night_action(request, "name")
 
 
 async def reset(request):
@@ -445,6 +457,7 @@ def register(app):
     app.router.add_get("/api/raids/{id}", get_raid)
     app.router.add_post("/api/raids/{id}/tag", tag)
     app.router.add_post("/api/raids/{id}/reset", reset)
+    app.router.add_post("/api/raids/{id}/name", rename)
     app.router.add_post("/api/raids/{id}/finish", finish)
     app.router.add_post("/api/raids/{id}/recount", recount)
     app.router.add_post("/api/raids/{id}/summary", post_summary)

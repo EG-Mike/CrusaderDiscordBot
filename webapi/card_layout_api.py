@@ -5,7 +5,7 @@ options, and a preview of a real application in that layout.
 
   GET  /api/applications/card-layout           the saved layout, the sections, applications to preview
   PUT  /api/applications/card-layout           {"layout": [...]} saves it, {"reset": true} goes back to the default
-  POST /api/applications/card-layout/preview   {"layout": [...], "application_id": optional}: the card as
+  POST /api/applications/card-layout/preview   {"layout": [...], "item_id" (or "application_id"): optional}: the card as
                                                Discord text blocks, laid out as given (nothing is saved)
 
 Moderators only (access.ROUTES). New cards use the layout at once; posted
@@ -40,11 +40,13 @@ async def get_layout(request):
     if denied:
         return denied
     store = request.app[BOT_KEY].store
+    applications_list = await asyncio.to_thread(_previewable, store)
     return json_response({
         "layout": await asyncio.to_thread(card_layout.current),
         "default": card_layout.default(),
         "sections": card_layout.describe(),
-        "applications": await asyncio.to_thread(_previewable, store),
+        "applications": applications_list,
+        "choices": [{"id": a["id"], "label": f"{a['character']} ({a['status']})"} for a in applications_list],
     })
 
 
@@ -83,7 +85,7 @@ async def preview(request):
     try:
         body = await read_json(request)
         layout = card_layout.validate(body.get("layout"))
-        application_id = body.get("application_id")
+        application_id = body.get("application_id", body.get("item_id"))
         if application_id is not None and not isinstance(application_id, str):
             raise BadRequest("application_id must be text.")
         message_id, record = _record(bot.store, application_id)

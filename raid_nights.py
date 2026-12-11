@@ -62,6 +62,7 @@ WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 AUTO_TAG_MODES = ("off", "suggest", "tag")
 AFTER_ACTIONS = ("nothing", "prompt", "post")
 BOT_TAGGER = "the bot"
+MORNING = (12, 0)  # a cutoff before this time is the morning after the raid
 
 
 class RaidNightError(ValueError):
@@ -83,7 +84,15 @@ def from_ms(ms: Optional[int]) -> Optional[datetime]:
 
 
 def local_date(moment: datetime) -> str:
-    return moment.astimezone(guild_timezone()).strftime("%Y-%m-%d")
+    """The raid date a moment belongs to: its local date (GUILD_TIMEZONE),
+    or the day before when it's after midnight but before a morning cutoff
+    (RAID_LOG_AUTO_SUMMARIZE_TIME before noon): a raid that runs past
+    midnight stays on its evening."""
+    local = moment.astimezone(guild_timezone())
+    hour, minute = cutoff_time()
+    if (hour, minute) < MORNING and (local.hour, local.minute) < (hour, minute):
+        local -= timedelta(days=1)
+    return local.strftime("%Y-%m-%d")
 
 
 def clock(value, default: Tuple[int, int]) -> Tuple[int, int]:
@@ -98,14 +107,24 @@ def clock(value, default: Tuple[int, int]) -> Tuple[int, int]:
 
 
 def cutoff_time() -> Tuple[int, int]:
-    """RAID_LOG_AUTO_SUMMARIZE_TIME as (hour, minute); 23:59 when unreadable."""
+    """RAID_LOG_AUTO_SUMMARIZE_TIME as (hour, minute); 23:59 when unreadable.
+    Before noon it's the next morning (see local_date)."""
     return clock(config.RAID_LOG_AUTO_SUMMARIZE_TIME, (23, 59))
 
 
+def cutoff_text() -> str:
+    """"23:59", or "04:00 (next morning)" for a morning cutoff."""
+    hour, minute = cutoff_time()
+    return f"{hour:02d}:{minute:02d}" + (" (next morning)" if (hour, minute) < MORNING else "")
+
+
 def cutoff_for(raid_date: str) -> datetime:
-    """When a night of `raid_date` is finished (or closed) on its own."""
+    """When a night of `raid_date` is finished (or closed) on its own: the
+    cutoff time on that date, or the next morning for a morning cutoff."""
     hour, minute = cutoff_time()
     day = datetime.strptime(raid_date, "%Y-%m-%d")
+    if (hour, minute) < MORNING:
+        day += timedelta(days=1)
     return day.replace(hour=hour, minute=minute, tzinfo=guild_timezone())
 
 
@@ -178,6 +197,7 @@ def _piece_row(row) -> dict:
     piece = dict(row)
     piece["players"] = json.loads(piece["players"] or "[]")
     piece["kills"] = json.loads(piece["kills"] or "{}")
+    piece["bosses"] = json.loads(piece.get("bosses") or "{}")
     return piece
 
 
@@ -321,10 +341,53 @@ def watched(now: Optional[datetime] = None) -> List[dict]:
     return [n for n in nights if n["reports"] and now < cutoff_for(n["raid_date"])]
 
 
+NAME_LIMIT = 60
+
+
 def label(night: dict) -> str:
-    """"Karazhan, Wed 10 Dec" style, for messages and pickers."""
+    """"Karazhan, Wed 10 Dec" style (the night's own name instead of the
+    raid when a moderator gave it one), for messages and pickers."""
     day = datetime.strptime(night["raid_date"], "%Y-%m-%d")
-    return f"{night.get('zone_name') or 'Unknown raid'}, {day.strftime('%a %d %b')}"
+    return f"{night.get('name') or night.get('zone_name') or 'Unknown raid'}, {day.strftime('%a %d %b')}"
+
+
+def seen_players(night: dict) -> Dict[str, int]:
+    """{name: boss kills} of everyone in the night's boss pulls so far
+    (wipes only: 0), from its pieces of logs; for a night without pieces
+    (logs read before they were cut per raid) its stored players."""
+    found: Dict[str, int] = {}
+    for piece in night_pieces(night["id"]):
+        for name in piece["players"]:
+            found[name] = max(found.get(name, 0), int(piece["kills"].get(name, 0)))
+    return found or players(night["id"])
+
+
+def bosses(night: dict) -> List[dict]:
+    """The night's raid's bosses in order: [{"id", "name", "kills",
+    "pulls"}], the most of any of its logs (they log the same fights); a
+    boss that isn't in the raid's list (yet) comes after."""
+    found: Dict[int, dict] = {}
+    for piece in night_pieces(night["id"]):
+        for encounter, counts in piece["bosses"].items():
+            entry = found.setdefault(int(encounter), {"kills": 0, "pulls": 0})
+            entry["kills"] = max(entry["kills"], int(counts.get("kills") or 0))
+            entry["pulls"] = max(entry["pulls"], int(counts.get("pulls") or 0))
+    zone = raids.zone(night.get("zone_id")) if night.get("zone_id") else None
+    listed = [(e["id"], e.get("name")) for e in (zone or {}).get("encounters") or []]
+    result = [{"id": i, "name": name or f"Boss {i}", **found.get(i, {"kills": 0, "pulls": 0})} for i, name in listed]
+    known = {i for i, _ in listed}
+    result += [{"id": i, "name": f"Boss {i}", **counts} for i, counts in found.items() if i not in known]
+    return result
+
+
+def set_name(night_id: int, name: Optional[str]) -> dict:
+    """A moderator's name for the night (e.g. "Hyjal, group 2"); empty
+    goes back to the raid's name."""
+    night = require(night_id)
+    value = " ".join(str(name or "").split())[:NAME_LIMIT] or None
+    db.execute("UPDATE raid_nights SET name = ?, updated_at = ? WHERE id = ?", (value, now_iso(), night["id"]))
+    changed(night["id"])
+    return require(night["id"])
 
 
 # --- what the logs say: the raid's start, its last fight, a tag guess ----------
@@ -479,43 +542,40 @@ def _refresh_zone(night_id: int):
 def cut(info: dict) -> List[dict]:
     """A log's fights (wcl get_report_fights()) as one piece per raid,
     first raid first: [{"zone_id", "zone_name", "start_ms", "end_ms",
-    "fights", "players" (sorted names in any boss pull), "kills" ({name:
-    boss kills})}]. A boss belongs to its WarcraftLogs raid (unknown bosses
-    to the log's own raid); trash belongs to the raid whose bosses were
-    fought on the same in-game map, so a piece's end is its raid's last
-    fight. Logs without boss fights have no pieces."""
-    by_encounter = raids.encounter_zones()
-    fallback = {"id": info["zone_id"], "name": info.get("zone_name")} if info.get("zone_id") else None
-    found: Dict[int, dict] = {}
-    maps: Dict[int, int] = {}
-    players: Dict[int, Set[str]] = {}
+    "fights" (boss pulls), "players" (sorted names in any boss pull),
+    "kills" ({name: boss kills}), "bosses" ({encounter id: {"kills",
+    "pulls"}})}]. Which raid a fight is in comes from
+    raids.fight_zones (bosses by raid, trash by in-game map), so a piece's
+    end is its raid's last fight. Logs without boss fights have no pieces."""
     fights = sorted(info.get("fights") or [], key=lambda f: f.get("start_ms") or 0)
+    zones = raids.fight_zones(fights, info.get("zone_id"))
+    names = {z["id"]: z["name"] for z in raids.encounter_zones().values()}
+    if info.get("zone_id"):
+        names.setdefault(info["zone_id"], info.get("zone_name"))
+    found: Dict[int, dict] = {}
+    players: Dict[int, Set[str]] = {}
     for fight in fights:
-        if not fight.get("encounter_id"):
+        zone_id = zones.get(fight["id"])
+        if zone_id is None:
             continue
-        zone = by_encounter.get(int(fight["encounter_id"])) or fallback
-        if zone is None:
-            continue
-        piece = found.setdefault(zone["id"], {"zone_id": zone["id"], "zone_name": zone["name"],
-                                              "start_ms": fight["start_ms"], "end_ms": fight["end_ms"],
-                                              "fights": 0, "kills": {}})
-        piece["fights"] += 1
+        piece = found.setdefault(zone_id, {"zone_id": zone_id, "zone_name": names.get(zone_id),
+                                           "start_ms": fight["start_ms"], "end_ms": fight["end_ms"],
+                                           "fights": 0, "kills": {}})
         piece["start_ms"] = min(piece["start_ms"], fight["start_ms"])
         piece["end_ms"] = max(piece["end_ms"], fight["end_ms"])
-        players.setdefault(zone["id"], set()).update(fight.get("players") or [])
+        if not fight.get("encounter_id"):
+            continue
+        piece["fights"] += 1
+        boss = piece.setdefault("bosses", {}).setdefault(str(fight["encounter_id"]), {"kills": 0, "pulls": 0})
+        boss["pulls"] += 1
+        boss["kills"] += 1 if fight.get("kill") else 0
+        players.setdefault(zone_id, set()).update(fight.get("players") or [])
         if fight.get("kill"):
             for name in fight.get("players") or []:
                 piece["kills"][name] = piece["kills"].get(name, 0) + 1
-        if fight.get("map_id"):
-            maps.setdefault(int(fight["map_id"]), zone["id"])
-    for fight in fights:
-        zone_id = maps.get(int(fight["map_id"])) if not fight.get("encounter_id") and fight.get("map_id") else None
-        if zone_id is not None:
-            piece = found[zone_id]
-            piece["start_ms"] = min(piece["start_ms"], fight["start_ms"])
-            piece["end_ms"] = max(piece["end_ms"], fight["end_ms"])
     for zone_id, piece in found.items():
         piece["players"] = sorted(players.get(zone_id) or [])
+        piece.setdefault("bosses", {})
     return sorted(found.values(), key=lambda p: p["start_ms"])
 
 
@@ -579,17 +639,18 @@ def _place(code: str, info: dict) -> dict:
     now = now_iso()
     for piece in cut(info):
         values = (piece["zone_name"], piece["start_ms"], piece["end_ms"], piece["fights"],
-                  json.dumps(piece["players"]), json.dumps(piece["kills"], sort_keys=True), now)
+                  json.dumps(piece["players"]), json.dumps(piece["kills"], sort_keys=True),
+                  json.dumps(piece["bosses"], sort_keys=True), now)
         if piece["zone_id"] in known:
             db.execute("UPDATE raid_night_pieces SET zone_name = ?, start_ms = ?, end_ms = ?, fights = ?, "
-                       "players = ?, kills = ?, updated_at = ? WHERE site = ? AND code = ? AND zone_id = ?",
+                       "players = ?, kills = ?, bosses = ?, updated_at = ? WHERE site = ? AND code = ? AND zone_id = ?",
                        values + (_site(), code, piece["zone_id"]))
             if known[piece["zone_id"]]["night_id"] is not None:
                 touched.add(known[piece["zone_id"]]["night_id"])
             continue
         night_id = _night_for_piece(code, piece, home_id)
         db.execute("INSERT INTO raid_night_pieces (site, code, zone_id, night_id, zone_name, start_ms, end_ms, "
-                   "fights, players, kills, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   "fights, players, kills, bosses, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (_site(), code, piece["zone_id"], night_id) + values)
         touched.add(night_id)
         log.info("Raid log %s: %s placed on raid night %s", code, piece["zone_name"], night_id)
@@ -678,6 +739,27 @@ def update_report(code: str, info: dict) -> dict:
     for night_id in nights:
         changed(night_id)
     return {"nights": nights, "deleted": placed["deleted"]}
+
+
+def summary_ref(code: str, zone_id: Optional[int]) -> str:
+    """What a raid summary of `zone_id` reads from log `code`: the log's
+    part of that raid (wcl_client.part_ref) when the log covers several
+    raids, else the whole log."""
+    zones = {p["zone_id"] for p in pieces(code)}
+    if zone_id and len(zones) > 1 and int(zone_id) in zones:
+        return wcl_client.part_ref(code, zone_id)
+    return code
+
+
+def night_of_ref(ref: str) -> Optional[int]:
+    """The night a summary's report (a code or part_ref) belongs to."""
+    code, zone_id = wcl_client.split_ref(ref)
+    if zone_id is not None:
+        piece = next((p for p in pieces(code) if p["zone_id"] == zone_id), None)
+        if piece is not None:
+            return piece["night_id"]
+    report = find_report(code)
+    return report["night_id"] if report else None
 
 
 def nights_of(code: str) -> List[int]:

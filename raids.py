@@ -191,6 +191,32 @@ def encounter_zones() -> Dict[int, dict]:
     return found
 
 
+def fight_zones(fights: List[dict], fallback_zone_id: Optional[int] = None) -> Dict[int, int]:
+    """{fight id: raid zone id} for one log's fights ({"id", "encounter_id"
+    (0 or None for trash), "map_id"}): a boss fight belongs to its
+    WarcraftLogs raid (`encounter_zones`; an unknown boss to
+    `fallback_zone_id`, the log's own raid), trash to the raid whose bosses
+    were fought on the same in-game map. Fights of no raid are left out.
+    raid_nights.cut and the raid summary of one raid in a log use this."""
+    by_encounter = encounter_zones()
+    found: Dict[int, int] = {}
+    maps: Dict[int, int] = {}
+    for fight in fights:
+        if not fight.get("encounter_id"):
+            continue
+        zone = by_encounter.get(int(fight["encounter_id"]))
+        zone_id = zone["id"] if zone else fallback_zone_id
+        if zone_id is None:
+            continue
+        found[fight["id"]] = zone_id
+        if fight.get("map_id"):
+            maps.setdefault(int(fight["map_id"]), zone_id)
+    for fight in fights:
+        if not fight.get("encounter_id") and fight.get("map_id") and int(fight["map_id"]) in maps:
+            found[fight["id"]] = maps[int(fight["map_id"])]
+    return found
+
+
 def zone_choices() -> List[tuple]:
     """(zone id, label) for the dashboard's raid pickers: zones with several
     bosses first (newest first), then the rest (single-boss raids, speed-run

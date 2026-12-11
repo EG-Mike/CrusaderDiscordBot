@@ -993,6 +993,7 @@ export interface RaidNight {
   id: number;
   raid_date: string;
   label: string;
+  name: string | null;
   kind: RaidKind;
   status: RaidStatus;
   zone_name: string | null;

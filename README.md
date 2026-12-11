@@ -743,8 +743,18 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    the raid and the start time from WarcraftLogs itself (one small request).
    Without it, add logs on the Raid nights page.
 2. **Raid-log channel** (same place), visible to raiders: one message per
-   raid night, listing its logs, with the buttons to tag it (organizers:
-   the Organizer role, and moderators) and Finish raid (moderators).
+   raid night with the buttons to tag it (organizers: the Organizer role,
+   and moderators) and Finish raid (moderators). At the top: the night's
+   name (the raid, or a name you give it on the Raid nights page with the
+   pencil next to its title, e.g. "Hyjal, group 2"), the raid's date and
+   when it started. Below that, by default: the tag and status, the bot's
+   suggested tag, the last fight, the bosses killed, the **players** in the
+   logs (they appear with the first boss pull; an empty live log shows
+   none yet) and the logs. What it shows, in which order and with which
+   options (names or just a count, class icons, kills per player, unlinked
+   characters marked) is set on **Raid nights, Message layout**, with a
+   preview of a real raid night; saving redraws the recent nights'
+   messages.
 3. **Same raid, one night**: a new log joins an open night of the same date
    and raid when it starts within "Same raid when logs start within" (20
    minutes) of one of its logs.
@@ -780,8 +790,12 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    again. A logger left running keeps a log going, so the time below stays
    the fallback.
 6. **Finishing**: Finish raid, when it's over (above), or at the latest at
-   "Finish raids automatically at" (23:59) in the guild's time zone
-   (Settings, Guild, Time zone). Finishing a main raid updates attendance.
+   "Finish raids automatically at" (04:00) in the guild's time zone
+   (Settings, Guild, Time zone). A time before 12:00 means the next
+   morning: the raid day then runs until that time, so a group that kills
+   its last boss at 00:15 still belongs to the evening it started (a log
+   started at 00:30 too). Older setups saved 23:59; change it there if a
+   raid can run past midnight. Finishing a main raid updates attendance.
    Nights still untagged or Other at that time are closed; tagging one later
    on the dashboard opens it again.
 7. **After the raid** ("After a main raid", "After an alt raid"): nothing,
@@ -790,9 +804,10 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    loot: add it afterwards with the 🎁 button on the summary; moderators
    are told it's posted). When the bot can't post it (no forum, a raid that
    doesn't count), moderators get the button instead, and the reason shows
-   on the Raid nights page, which can also post the summary. A raid whose
-   main log also has other raids in it isn't posted by the bot (the summary
-   would mix the raids); moderators get the button. A raid that
+   on the Raid nights page, which can also post the summary. When a log has
+   several raids in it, the summary of a night covers only that raid's
+   fights (bosses, trash, deaths and parses of that part of the log), so
+   Onyxia and each Hyjal group get their own summary. A raid that
    went on after its summary was posted is read again and moderators are
    told to use 🔄 Regenerate. The texts of these notices are on the Bot
    messages page.

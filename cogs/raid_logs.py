@@ -51,9 +51,13 @@ from discord.ext import commands, tasks
 
 import bot_messages
 import config
+import icons
+import raid_night_card
 import raid_nights
 import raids
+import roster
 import web_links
+import wow_api
 from cogs.raid_summary import RaidSummaryOptionsView
 from permissions import is_moderator, member_is_moderator
 from raid_nights import RaidNightError
@@ -61,7 +65,6 @@ from wcl_client import extract_report_code, report_codes_in
 
 log = logging.getLogger("wow-apply-bot.raidlogs")
 
-RAID_LOG_MARKER = "raid-log"
 CHECK_MINUTES_RANGE = (5, 60)
 FINISH_ATTEMPTS = 6  # tries (one per check) to finish a night whose logs can't be read, then leave it to a moderator
 
@@ -75,9 +78,6 @@ POSTSUMMARY_CUSTOM_ID = "raidlog_postsummary_btn"
 TAG_CUSTOM_IDS = {"main": TAG_MAIN_CUSTOM_ID, "alt": TAG_ALT_CUSTOM_ID, "other": TAG_OTHER_CUSTOM_ID}
 TAG_BUTTONS = {"main": ("Main raid", discord.ButtonStyle.success), "alt": ("Alt raid", discord.ButtonStyle.primary),
                "other": ("Other", discord.ButtonStyle.secondary)}
-KIND_SHOWN = {"untagged": "🟡 Untagged", "main": "🛡️ Main raid", "alt": "🎲 Alt raid", "other": "📦 Other"}
-STATUS_COLOURS = {"open": discord.Color.gold(), "processed": discord.Color.green(),
-                  "closed": discord.Color.dark_grey()}
 OLD_LOG_TEXT = ("This log was posted before raid nights existed and can't be changed any more. "
                 "Raids are managed on the dashboard's Raids page.")
 
@@ -91,8 +91,7 @@ def _local(value) -> Optional[datetime]:
 
 
 def _cutoff_text() -> str:
-    hour, minute = raid_nights.cutoff_time()
-    return f"{hour:02d}:{minute:02d}"
+    return raid_nights.cutoff_text()
 
 
 class RaidLogsCog(commands.Cog):
@@ -241,6 +240,13 @@ class RaidLogsCog(commands.Cog):
         await self.show(night_id)
         return night
 
+    async def rename(self, night_id: int, name: Optional[str]) -> dict:
+        """A name to tell the night apart (e.g. "Hyjal, group 2"); empty
+        goes back to the raid's name."""
+        night = raid_nights.set_name(night_id, name)
+        await self.show(night_id)
+        return night
+
     async def finish(self, night_id: int, *, by: Optional[str], auto: bool = False,
                      reason: Optional[str] = None, read: Collection[str] = ()) -> dict:
         """Reads the players, marks the night finished, updates attendance
@@ -266,9 +272,6 @@ class RaidLogsCog(commands.Cog):
         action = raid_nights.after_action(night["kind"])
         if action == "nothing" or self.bot.get_cog("RaidSummaryCog") is None:
             return
-        if action == "post" and self._covers_other_raids(night):
-            log.info("Raid night %s: its log covers other raids too, so a moderator posts the summary", night["id"])
-            action = "prompt"
         if action == "post":
             try:
                 await self.post_summary(night["id"])
@@ -278,11 +281,11 @@ class RaidLogsCog(commands.Cog):
         await self._post_summary_prompt(night, who=who)
 
     @staticmethod
-    def _covers_other_raids(night: dict) -> bool:
-        """The night's main log also has other raids in it: a summary of the
-        whole log would mix them, so it isn't posted without a moderator."""
-        code = night.get("primary_code")
-        return any(r["code"] == code and r.get("split") for r in night["reports"])
+    def summary_ref(night: dict) -> Optional[str]:
+        """What the night's raid summary reads: its main log (most kills),
+        only this raid's part of it when the log covers other raids too."""
+        code = night.get("primary_code") or (night["reports"][0]["code"] if night["reports"] else None)
+        return raid_nights.summary_ref(code, night.get("zone_id")) if code else None
 
     async def post_summary(self, night_id: int) -> dict:
         """Posts a finished night's raid summary without loot (added
@@ -296,7 +299,7 @@ class RaidLogsCog(commands.Cog):
         summaries = self.bot.get_cog("RaidSummaryCog")
         if summaries is None:
             raise RaidNightError("Raid summaries are switched off (Settings, Features).")
-        code = night.get("primary_code") or (night["reports"][0]["code"] if night["reports"] else None)
+        code = self.summary_ref(night)
         if not code:
             raise RaidNightError("This raid night has no logs.")
         result = await summaries.post_automatically(code, night.get("zone_id"), night["kind"])
@@ -368,33 +371,6 @@ class RaidLogsCog(commands.Cog):
     def _channel(self):
         return self.bot.get_channel(self.repost_channel_id) if self.repost_channel_id else None
 
-    def render(self, night: dict) -> discord.Embed:
-        lines = []
-        for report in night["reports"]:
-            started = _local(report["start_ms"])
-            title = report["title"] or report["code"]
-            parts = [f"[{discord.utils.escape_markdown(title)}]({report['url']})"]
-            if report["owner"]:
-                parts.append(f"logged by {discord.utils.escape_markdown(report['owner'])}")
-            if started:
-                parts.append(f"started {started.strftime('%H:%M')}")
-            if report.get("split"):
-                parts.append(f"{report['zone_name'] or 'this raid'} part only")
-            lines.append("• " + " · ".join(parts))
-        embed = discord.Embed(title=f"🪵 {raid_nights.label(night)}", description="\n".join(lines)[:4000] or "—",
-                              color=STATUS_COLOURS.get(night["status"], discord.Color.blurple()))
-        tag = KIND_SHOWN.get(night["kind"], night["kind"])
-        if night["kind"] != "untagged" and night["tagged_by"] == raid_nights.BOT_TAGGER:
-            tag += " (by the bot)"
-        embed.add_field(name="Tag", value=tag, inline=True)
-        embed.add_field(name="Status", value=self._status_text(night), inline=True)
-        suggestion = self._suggestion(night)
-        if suggestion and night["kind"] == "untagged":
-            kind, why = suggestion
-            embed.add_field(name="Suggested", value=f"{KIND_SHOWN[kind]}: {why}" if kind else why, inline=False)
-        embed.set_footer(text=RAID_LOG_MARKER)
-        return embed
-
     @staticmethod
     def _suggestion(night: dict):
         """(kind or None, why) while suggestions are on and the night is
@@ -403,30 +379,25 @@ class RaidLogsCog(commands.Cog):
             return None
         return raid_nights.suggest(night)
 
-    def _status_text(self, night: dict) -> str:
-        over = ""
-        if night.get("ended_ms"):
-            last = _local(night["ended_ms"])
-            over = f"\nRaid looks over (nothing new since {last.strftime('%H:%M')})" if last else ""
-        if night["status"] == "processed":
-            when = _local(night["processed_at"])
-            by = night["processed_by"] or "the bot"
-            count = len(raid_nights.players(night["id"]))
-            text = f"✅ Finished by {by}" + (f", {when.strftime('%d %b %H:%M')}" if when else "")
-            text += f"\n{count} players in boss kills"
-            if night.get("summary_url"):
-                text += f"\n[Raid summary]({night['summary_url']})"
-            return text
-        if night["status"] == "closed":
-            return f"🔒 Closed at the {_cutoff_text()} cutoff (not tagged for a raid)"
-        if night["kind"] == "untagged":
-            return "Waiting for a tag" + over
-        if night["kind"] == "other":
-            return f"Tagged by {night['tagged_by'] or '?'}; closes at {_cutoff_text()}" + over
-        when = f"finishes on its own at {_cutoff_text()}"
-        if config.RAID_LOG_FINISH_WHEN_OVER and int(config.RAID_LOG_IDLE_MINUTES or 0) > 0:
-            when = f"finishes on its own when it's over, at {_cutoff_text()} at the latest"
-        return f"Tagged by {night['tagged_by'] or '?'}; {when}" + over
+    async def _card_context(self, night: dict) -> raid_night_card.Context:
+        """Class icons and linked names for the players on the message."""
+        guild = self.bot.guilds[0] if getattr(self.bot, "guilds", None) else None
+        icons_by_name, linked = {}, set()
+        characters = roster.characters()
+        try:
+            ref = await wow_api.reference(self.bot) if guild is not None else {"classes": []}
+        except wow_api.WowApiError:
+            ref = {"classes": []}
+        class_names = {c["id"]: c["name"] for c in ref.get("classes", [])}
+        for c in characters:
+            name = roster.display_name(c).lower()
+            if c.get("discord_id"):
+                linked.add(name)
+            class_name = class_names.get(c.get("class_id"))
+            icon = icons.resolve_class_icon(guild, class_name) if class_name and guild is not None else ""
+            if icon:
+                icons_by_name[name] = icon
+        return raid_night_card.Context(class_icons=icons_by_name, linked=linked, suggestion=self._suggestion(night))
 
     def _tag_button(self, kind: str, suggested: Optional[str] = None) -> discord.ui.Button:
         label, style = TAG_BUTTONS[kind]
@@ -452,32 +423,37 @@ class RaidLogsCog(commands.Cog):
         button.callback = self._on_postsummary_click
         return button
 
-    def build_view(self, night: dict) -> discord.ui.View:
-        view = discord.ui.View(timeout=None)
+    def _buttons(self, night: dict) -> List[discord.ui.Item]:
+        buttons: List[discord.ui.Item] = []
         if night["status"] == "open":
             if night["kind"] == "untagged":
                 suggested = (self._suggestion(night) or (None, ""))[0]
-                for kind in TAG_CUSTOM_IDS:
-                    view.add_item(self._tag_button(kind, suggested))
+                buttons += [self._tag_button(kind, suggested) for kind in TAG_CUSTOM_IDS]
             else:
-                view.add_item(self._reset_button())
+                buttons.append(self._reset_button())
                 if night["kind"] in ("main", "alt"):
-                    view.add_item(self._finish_button())
+                    buttons.append(self._finish_button())
         link = web_links.dashboard_link(f"/raids/{night['id']}")
         if link:
-            view.add_item(discord.ui.Button(label="Open on dashboard", style=discord.ButtonStyle.link, url=link))
-        return view
+            buttons.append(discord.ui.Button(label="Open on dashboard", style=discord.ButtonStyle.link, url=link))
+        return buttons
+
+    async def build_message(self, night: dict, layout: Optional[List[dict]] = None) -> discord.ui.LayoutView:
+        """The night's message (raid_night_card.py), in the saved layout."""
+        return raid_night_card.build(night, self._buttons(night), ctx=await self._card_context(night), layout=layout)
 
     async def show(self, night_id: int):
-        """Posts or updates the night's message (when the channel is set)."""
+        """Posts or updates the night's message (when the channel is set).
+        A message posted before the current message style is edited into
+        it in place."""
         night = raid_nights.get(night_id)
         channel = self._channel()
         if night is None or channel is None:
             return
-        embed, view = self.render(night), self.build_view(night)
+        view = await self.build_message(night)
         if night["message_id"] and night["channel_id"] == channel.id:
             try:
-                await channel.get_partial_message(night["message_id"]).edit(embed=embed, view=view)
+                await channel.get_partial_message(night["message_id"]).edit(content=None, embed=None, view=view)
                 return
             except discord.NotFound:
                 pass  # deleted by someone: post it again
@@ -485,11 +461,18 @@ class RaidLogsCog(commands.Cog):
                 log.warning("Couldn't update the message of raid night %s", night_id, exc_info=True)
                 return
         try:
-            message = await channel.send(embed=embed, view=view)
+            message = await channel.send(view=view)
         except discord.HTTPException:
             log.exception("Couldn't post raid night %s in the raid-log channel", night_id)
             return
         raid_nights.set_message(night_id, channel.id, message.id)
+
+    async def refresh_messages(self, limit: int = 30):
+        """Redraws the messages of the most recent nights (e.g. after the
+        message layout changed)."""
+        for night in raid_nights.recent(limit):
+            if night.get("message_id"):
+                await self.show(night["id"])
 
     async def _delete_message(self, night: dict):
         channel = self.bot.get_channel(night.get("channel_id") or 0)
@@ -544,7 +527,7 @@ class RaidLogsCog(commands.Cog):
                 "This raid night is already done; change it on the dashboard's Raids page.", ephemeral=True)
             return
         night = raid_nights.tag(night["id"], kind, by=interaction.user.display_name)
-        await interaction.response.edit_message(embed=self.render(night), view=self.build_view(night))
+        await interaction.response.edit_message(view=await self.build_message(night))
 
     async def _on_reset(self, interaction: discord.Interaction):
         night = await self._night_for(interaction)
@@ -558,7 +541,7 @@ class RaidLogsCog(commands.Cog):
         except RaidNightError as exc:
             await interaction.response.send_message(str(exc), ephemeral=True)
             return
-        await interaction.response.edit_message(embed=self.render(night), view=self.build_view(night))
+        await interaction.response.edit_message(view=await self.build_message(night))
 
     async def _on_finish(self, interaction: discord.Interaction):
         night = await self._night_for(interaction)
@@ -589,7 +572,7 @@ class RaidLogsCog(commands.Cog):
         return None
 
     async def _post_summary_prompt(self, night: dict, *, who: str):
-        code = night.get("primary_code") or (night["reports"][0]["code"] if night["reports"] else None)
+        code = self.summary_ref(night)
         if not code:
             return
         tier = raids.for_zone(night.get("zone_id"))
@@ -637,9 +620,12 @@ class RaidLogsCog(commands.Cog):
             ordered = sorted(night["reports"], key=lambda r: r["code"] != night.get("primary_code"))
             for report in ordered:
                 started = raid_nights.from_ms(report["start_ms"]) or datetime.fromisoformat(report["added_at"])
-                label = f"{night.get('zone_name') or report['title'] or 'Report'} — {report['owner'] or 'unknown'}"
+                label = f"{report.get('zone_name') or night.get('zone_name') or report['title'] or 'Report'} — " \
+                        f"{report['owner'] or 'unknown'}"
                 label += f" ({started.astimezone(raid_nights.guild_timezone()).strftime('%b %d')})"
-                entries.append({"label": label[:100], "report_code": report["code"],
+                ref = raid_nights.summary_ref(report["code"], report["zone_id"]) if report.get("split") \
+                    else report["code"]
+                entries.append({"label": label[:100], "report_code": ref,
                                 "description": night.get("zone_name"), "date_guess": night["raid_date"],
                                 "created_at": started})
                 if len(entries) >= limit:
@@ -763,7 +749,9 @@ class RaidLogsCog(commands.Cog):
     def _shown_state(self, night: dict) -> tuple:
         """What the night's message depends on, to edit it only on change."""
         return (night["kind"], night["status"], night["ended_ms"], night["zone_id"], self._suggestion(night),
-                tuple((r["code"], r.get("split")) for r in night["reports"]))
+                tuple((r["code"], r.get("split"), r.get("start_ms"), r.get("end_ms")) for r in night["reports"]),
+                night.get("name"), tuple(sorted(raid_nights.seen_players(night).items())),
+                tuple((b.get("id"), b.get("kills"), b.get("pulls")) for b in raid_nights.bosses(night)))
 
     @_check_loop.before_loop
     async def _before_check_loop(self):

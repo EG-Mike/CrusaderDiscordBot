@@ -649,7 +649,9 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[0]["date_guess"], "2026-12-10")
 
 
-class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
+class ApiCase(Scoped, unittest.IsolatedAsyncioTestCase):
+    """A dashboard with the raid-log and attendance cogs, as a moderator."""
+
     async def asyncSetUp(self):
         self.levels = {"moderator"}
 
@@ -666,6 +668,7 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         bot = SimpleNamespace(guilds=[guild], latency=0.05, is_ready=lambda: True, is_closed=lambda: False, user=None,
                               store=SimpleNamespace(items=lambda: [], set=mock.Mock()), get_channel=lambda cid: None,
                               blizzard=object(), wcl=self.wcl, get_cog=lambda name: cogs.get(name))
+        self.cogs = cogs
         cogs["RaidLogsCog"] = RaidLogsCog(bot)
         cogs["AttendanceCog"] = AttendanceCog(bot)
         roster.store_roster([char(3, 30, name="Jaina", surname="Proud")], "encore")
@@ -685,6 +688,9 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         for p in self._patches:
             p.stop()
 
+
+
+class ApiTests(ApiCase):
     async def test_raid_flow(self):
         resp = await self.client.post("/api/raids/reports", json={"link": "https://forever.warcraftlogs.com/reports/"
                                                                           "AAAAaaaa1111#fight=3"}, headers=self.headers)

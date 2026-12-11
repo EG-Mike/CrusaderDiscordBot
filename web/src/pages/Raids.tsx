@@ -9,7 +9,7 @@
 // from here (RAID_AFTER_MAIN / RAID_AFTER_ALT).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, CheckCircle2, ExternalLink, FileText, MoveRight, Plus, RefreshCw, Send, Sparkles, Trash2, Undo2, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, CheckCircle2, ExternalLink, FileText, LayoutList, MoveRight, Pencil, Plus, RefreshCw, Send, Sparkles, Trash2, Undo2, X } from "lucide-react";
 import { ApiError, api, type RaidKind, type RaidList, type RaidNight, type RaidNightDetail, type RaidStatus } from "../lib/api";
 import { useLive } from "../lib/live";
 import { shortDateTime, timeAgo, useNow } from "../lib/time";
@@ -55,7 +55,7 @@ function NightRow({ night, active }: { night: RaidNight; active: boolean }) {
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="truncate font-medium">{night.zone_name ?? "Unknown raid"}</span>
+          <span className="truncate font-medium" title={night.name ? night.zone_name ?? undefined : undefined}>{night.name ?? night.zone_name ?? "Unknown raid"}</span>
           <Badge tone={KIND_TONE[night.kind]}>{KIND_LABEL[night.kind]}</Badge>
           {night.status !== "open" && <Badge tone={STATUS_TONE[night.status]}>{STATUS_LABEL[night.status]}</Badge>}
           {night.kind === "untagged" && night.suggestion?.kind && (
@@ -259,6 +259,7 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
   const [adding, setAdding] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [naming, setNaming] = useState<string | null>(null);
 
   const load = useCallback(() => {
     api
@@ -338,7 +339,40 @@ function NightDetail({ id, list, onChanged }: { id: number; list: RaidList; onCh
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0 flex-1">
-            <h2 className="font-semibold">{night.label}</h2>
+            {naming === null ? (
+              <div className="flex items-center gap-1.5">
+                <h2 className="font-semibold">{night.label}</h2>
+                <button type="button" onClick={() => setNaming(night.name ?? "")} className="rounded p-0.5 text-faint hover:text-fg" aria-label="Rename this raid night" title="Give this raid night a name, e.g. Hyjal group 2">
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <form
+                className="flex flex-wrap items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  act("name", { name: naming.trim() || null }, naming.trim() ? "Renamed." : "Back to the raid's name.").then(() => setNaming(null));
+                }}
+              >
+                <input
+                  className="input h-8 w-60 max-w-full text-sm"
+                  value={naming}
+                  maxLength={60}
+                  autoFocus
+                  placeholder={night.zone_name ?? "Raid night"}
+                  aria-label="Name of this raid night"
+                  onChange={(e) => setNaming(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setNaming(null)}
+                />
+                <Button type="submit" variant="primary" icon={<Check className="h-3.5 w-3.5" />} loading={busy === "name"}>
+                  Save
+                </Button>
+                <Button type="button" onClick={() => setNaming(null)}>
+                  Cancel
+                </Button>
+                <span className="w-full text-2xs text-faint">Shown in Discord and here. Leave empty for the raid's own name.</span>
+              </form>
+            )}
             <div className="mt-1 flex flex-wrap gap-1.5">
               <Badge tone={KIND_TONE[night.kind]}>{KIND_LABEL[night.kind]}</Badge>
               <Badge tone={STATUS_TONE[night.status]}>{STATUS_LABEL[night.status]}</Badge>
@@ -586,9 +620,14 @@ export default function RaidsPage() {
         description="Every WarcraftLogs log, grouped per raid. Tag a raid, finish it, and fix logs that ended up on the wrong night."
         actions={
           list && (
-            <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
-              Add a log
-            </Button>
+            <>
+              <Link to="/raids/message-layout" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-raised/60 px-3.5 text-[13px] font-medium transition hover:border-faint hover:bg-raised">
+                <LayoutList className="h-4 w-4" /> Message layout
+              </Link>
+              <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>
+                Add a log
+              </Button>
+            </>
           )
         }
       />

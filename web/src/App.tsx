@@ -31,6 +31,7 @@ import AttendancePage from "./pages/Attendance";
 import NameTagsPage from "./pages/NameTags";
 import CardStatisticsPage from "./pages/CardStatistics";
 import CardLayoutPage from "./pages/CardLayout";
+import RaidMessageLayoutPage from "./pages/RaidMessageLayout";
 import { ApplicationPage, ApplicationsPage } from "./pages/Applications";
 import { ToastProvider } from "./components/Toast";
 import { RequireLevel } from "./components/RequireLevel";
@@ -103,6 +104,7 @@ export default function App() {
           <Route path="/crafting" element={<RequireLevel level="viewer"><CraftingPage /></RequireLevel>} />
           <Route path="/auction-prices" element={<RequireLevel level="moderator"><AuctionPricesPage /></RequireLevel>} />
           <Route path="/rank-sync" element={<RequireLevel level="moderator"><RankSyncPage /></RequireLevel>} />
+          <Route path="/raids/message-layout" element={<RequireLevel level="moderator"><RaidMessageLayoutPage /></RequireLevel>} />
           <Route path="/raids" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
           <Route path="/raids/:id" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
           <Route path="/attendance" element={<RequireLevel level="moderator"><AttendancePage /></RequireLevel>} />

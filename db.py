@@ -555,6 +555,8 @@ _ADDED_COLUMNS = [
     ("raid_nights", "summary_url", "TEXT"),          # its raid summary's post, once posted from the night
     ("raid_nights", "summary_at", "TEXT"),
     ("raid_nights", "summary_error", "TEXT"),        # why the bot couldn't post it
+    ("raid_nights", "name", "TEXT"),                 # a moderator's name for it, e.g. "Hyjal, group 2"
+    ("raid_night_pieces", "bosses", "TEXT"),         # JSON: {encounter id: {"kills", "pulls"}} of this raid part
 ]
 
 

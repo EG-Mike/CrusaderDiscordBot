@@ -716,8 +716,10 @@ ORGANIZER_ROLE_ID = 1337905891667742770
 # Alt that wasn't finished by hand is finished at this time on its date;
 # untagged and "Other" nights are closed. A fixed time rather than
 # WarcraftLogs' "report ended", which looks the same as a raid paused
-# between two nights.
-RAID_LOG_AUTO_SUMMARIZE_TIME = "23:59"
+# between two nights. A time before 12:00 is the next morning, and logs and
+# fights until then belong to the evening before (a raid past midnight
+# stays on one raid night).
+RAID_LOG_AUTO_SUMMARIZE_TIME = "04:00"
 
 # Reports of the same raid started this many minutes apart (several people
 # logging) go on one raid night.

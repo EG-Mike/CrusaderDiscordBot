@@ -161,7 +161,19 @@ version or raid tier is a configuration change.
   defaults. Edited on the dashboard's Card layout page
   (`webapi/card_layout_api.py`, moderators), with a preview drawn by
   `application_card.section_texts` itself. A new card section is a
-  `Section` here plus a renderer in `section_texts`.
+  `Section` here plus a renderer in `section_texts`. The `Layout` class
+  is generic (one `meta` key per message; options bool, text or a
+  `choices` list): `APPLICATION` here, `raid_night_card.LAYOUT` for raid
+  nights; the dashboard's editor is `web/src/components/LayoutEditor.tsx`.
+- `raid_night_card.py`: a raid night's message in the raid-log channel
+  (Components V2): header with the night's name (`raid_nights.set_name`,
+  else the raid) and the raid date and start, then the sections of its
+  layout: status, suggested tag, times, bosses (`raid_nights.bosses`),
+  players (`raid_nights.seen_players`: everyone in the pieces' boss
+  pulls, so they show while the raid runs), logs, summary link. Built by
+  `RaidLogsCog.build_message` (buttons, class icons, linked names);
+  edited on the Raid nights, Message layout page
+  (`webapi/raid_layout_api.py`, saving redraws recent nights).
 - `raids.py`: raids are WarcraftLogs zones (read once a day into
   `wcl_zones`; the ones that count are `RAID_ZONE_IDS` /
   `RAID_PREVIOUS_ZONE_IDS`), the guild on WarcraftLogs
@@ -195,6 +207,8 @@ version or raid tier is a configuration change.
   name the most kills in any of the night's pieces), so attendance never
   asks WarcraftLogs again. Main and alt nights
   finish on their own at `RAID_LOG_AUTO_SUMMARIZE_TIME`, the rest close;
+  a cutoff before 12:00 is the next morning and the raid day runs until
+  it (`local_date`, `cutoff_for`, `cutoff_text`);
   tagging a closed night opens it. The bot guesses the tag
   (`raid_nights.suggest`: current/previous raid, `RAID_MAIN_DAYS` and the
   main start window) and shows or sets it once (`RAID_LOG_AUTO_TAG`,
@@ -490,10 +504,12 @@ set in the dashboard.
   days and times, and end-of-raid detection from the logs' last event.
   Step 3 done: per raid type what happens after a raid (nothing, a
   moderator posts the summary, or the bot posts it without loot).
-  Several raids per log, part 1 done: logs cut per raid, pieces grouped
-  by players, attendance per evening. Part 2 (next): raid summaries of
-  one piece's fights only (until then the bot doesn't post a summary
-  itself when the night's main log is split).
+  Several raids per log done: logs cut per raid, pieces grouped by
+  players, attendance per evening, and raid summaries of one piece's
+  fights (a part reference "CODE:ZONE", `wcl_client.part_ref`, cached
+  apart; `raid_nights.summary_ref` picks it when the log is split; fights
+  per zone by `raids.fight_zones`). The raid-log message shows date,
+  players and bosses, can be renamed, and has its own layout page.
   Still to look at on Forever data: Tier recap, Records, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the
