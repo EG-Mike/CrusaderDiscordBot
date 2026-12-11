@@ -121,7 +121,7 @@ export default function AttendancePage() {
         title="Attendance"
         description={
           data
-            ? `Main raids where someone was in at least ${data.min_kills} boss kill${data.min_kills === 1 ? "" : "s"}. ${data.min_attended} of the last ${data.window} are needed for Regular. Role changes are up to you.`
+            ? `Evenings with a main raid where someone was in at least ${data.min_kills} boss kill${data.min_kills === 1 ? "" : "s"} of one of them; main raids of the same evening count once. ${data.min_attended} of the last ${data.window} are needed for Regular. Role changes are up to you.`
             : "Who attended the main raids that count."
         }
         actions={

@@ -15,6 +15,7 @@ import config
 import db
 import raid_attendance
 import raid_nights
+import raids
 import roster
 import wow_api
 from cogs.attendance import AttendanceCog
@@ -275,6 +276,199 @@ class AttendanceTests(Scoped):
         self.assertTrue(raid_attendance.tracked_member(member(REGULAR))["regular"])
 
 
+def kill_fights(kills, *, start_ms=EVENING, end_ms=None, encounter=1, map_id=None):
+    """Boss kills where each name is in that many of them; the last ends at
+    `end_ms` when given."""
+    count = max(kills.values(), default=0)
+    fights = []
+    for i in range(count):
+        end = (end_ms - (count - 1 - i) * 10 * MINUTE) if end_ms else start_ms + i * 10 * MINUTE + 5 * MINUTE
+        fights.append({"id": i + 1, "encounter_id": encounter, "kill": True, "start_ms": end - 5 * MINUTE,
+                       "end_ms": end, "map_id": map_id,
+                       "players": sorted(name for name, n in kills.items() if n > i)})
+    return fights
+
+
+ONYXIA, HYJAL = 1001, 1002
+ONYXIA_BOSS, WINTERCHILL, ANETHERON = 1084, 618, 619
+EVERYONE = [f"P{i:02d}" for i in range(40)]
+TEAM_A, TEAM_B = EVERYONE[:20], EVERYONE[20:]
+
+
+def fight(encounter, start_min, players, *, kill=True, map_id=None, minutes=5):
+    return {"id": start_min, "encounter_id": encounter, "kill": kill, "start_ms": EVENING + start_min * MINUTE,
+            "end_ms": EVENING + (start_min + minutes) * MINUTE, "map_id": map_id, "players": list(players)}
+
+
+def evening_log(team, *, onyxia=True, hyjal_until=None, owner="Eggmike"):
+    """A log of the whole evening: Onyxia with everyone (19:00), then
+    Hyjal with `team` from 20:00 (trash, then bosses)."""
+    fights = []
+    if onyxia:
+        fights += [fight(0, -10, [], kill=None, map_id=249), fight(ONYXIA_BOSS, 0, EVERYONE[:-1] if owner == "x" else
+                                                                     EVERYONE, map_id=249)]
+    if hyjal_until is not None:
+        fights.append(fight(0, 55, [], kill=None, map_id=2981))
+        fights.append(fight(WINTERCHILL, 60, team, kill=False, map_id=2981))
+        fights.append(fight(WINTERCHILL, 70, team, map_id=2981))
+        if hyjal_until >= 100:
+            fights.append(fight(0, 80, [], kill=None, map_id=2981, minutes=15))
+            fights.append(fight(ANETHERON, 95, team, map_id=2981))
+    end = max(f["end_ms"] for f in fights) if fights else None
+    return {"title": "Evening", "owner": owner, "zone_id": HYJAL if hyjal_until else ONYXIA,
+            "zone_name": "Hyjal Summit" if hyjal_until else "Onyxia's Lair", "start_ms": EVENING - 15 * MINUTE,
+            "end_ms": end, "fights": fights}
+
+
+def store_raids():
+    db.connection()  # the zones go in the database, not the in-memory fallback
+    raids.store_zones([
+            {"id": ONYXIA, "name": "Onyxia's Lair", "encounters": [{"id": ONYXIA_BOSS, "name": "Onyxia"}]},
+            {"id": HYJAL, "name": "Hyjal Summit", "encounters": [{"id": WINTERCHILL, "name": "Rage Winterchill"},
+                                                                 {"id": ANETHERON, "name": "Anetheron"}]}])
+
+
+class PieceTests(Scoped):
+    def setUp(self):
+        super().setUp()
+        store_raids()
+
+    def nights(self):
+        return {n["zone_name"] + (" A" if n["zone_name"] == "Hyjal Summit" and set(
+            raid_nights.night_pieces(n["id"])[0]["players"]) == set(TEAM_A) else "") + (
+            " B" if n["zone_name"] == "Hyjal Summit" and set(
+                raid_nights.night_pieces(n["id"])[0]["players"]) == set(TEAM_B) else ""): n
+            for n in raid_nights.recent()}
+
+    def test_cut_per_raid_with_trash_on_the_same_map(self):
+        found = raid_nights.cut(evening_log(TEAM_A, hyjal_until=100))
+        self.assertEqual([p["zone_name"] for p in found], ["Onyxia's Lair", "Hyjal Summit"])
+        onyxia, hyjal = found
+        self.assertEqual(onyxia["start_ms"], EVENING - 10 * MINUTE)  # the trash before her
+        self.assertEqual(onyxia["end_ms"], EVENING + 5 * MINUTE)
+        self.assertEqual(len(onyxia["players"]), 40)
+        self.assertEqual((hyjal["start_ms"], hyjal["end_ms"], hyjal["fights"]),
+                         (EVENING + 55 * MINUTE, EVENING + 100 * MINUTE, 3))
+        self.assertEqual(hyjal["kills"]["P00"], 2)  # the wipe isn't a kill
+        self.assertNotIn("P20", hyjal["kills"])
+        self.assertEqual(raid_nights.cut({"fights": [fight(0, 0, [], kill=None, map_id=1)]}), [])
+        # a boss of a raid the bot doesn't know goes to the log's own raid
+        unknown = raid_nights.cut({"zone_id": 77, "zone_name": "New raid", "fights": [fight(9999, 0, ["A"])]})
+        self.assertEqual(unknown[0]["zone_id"], 77)
+
+    def test_overlap(self):
+        self.assertEqual(raid_nights.overlap(TEAM_A, EVERYONE), 1.0)
+        self.assertEqual(raid_nights.overlap(TEAM_A, TEAM_B), 0.0)
+        self.assertEqual(raid_nights.overlap(["a", "B"], ["b", "c", "d"]), 0.5)
+        self.assertEqual(raid_nights.overlap([], ["a"]), 0.0)
+
+    def test_two_groups_after_one_raid(self):
+        # Team A's logger and team B's logger both log Onyxia, then their own Hyjal group
+        first, _ = raid_nights.add_report("AAAAaaaa1111", info=evening_log(TEAM_A, hyjal_until=None))
+        second, _ = raid_nights.add_report("BBBBbbbb2222", info=evening_log(TEAM_B, hyjal_until=None, owner="Jaina"))
+        self.assertEqual(first["id"], second["id"])
+        self.assertEqual(first["zone_name"], "Onyxia's Lair")
+        onyxia = first["id"]
+        # they go on into Hyjal: each log's Hyjal part goes on a night of its own group
+        raid_nights.update_report("AAAAaaaa1111", evening_log(TEAM_A, hyjal_until=80))
+        result = raid_nights.update_report("BBBBbbbb2222", evening_log(TEAM_B, hyjal_until=80, owner="Jaina"))
+        self.assertEqual(result["deleted"], [])
+        # a second logger of team A who only logs Hyjal joins team A's night
+        third, _ = raid_nights.add_report("CCCCcccc3333", info={**evening_log(TEAM_A, onyxia=False, hyjal_until=100),
+                                                                "owner": "Thrall"})
+        nights = self.nights()
+        self.assertEqual(sorted(nights), ["Hyjal Summit A", "Hyjal Summit B", "Onyxia's Lair"])
+        self.assertEqual(nights["Onyxia's Lair"]["id"], onyxia)
+        self.assertEqual(sorted(r["code"] for r in nights["Onyxia's Lair"]["reports"]),
+                         ["AAAAaaaa1111", "BBBBbbbb2222"])
+        self.assertTrue(all(r["split"] for r in nights["Onyxia's Lair"]["reports"]))
+        self.assertEqual(sorted(r["code"] for r in nights["Hyjal Summit A"]["reports"]),
+                         ["AAAAaaaa1111", "CCCCcccc3333"])
+        self.assertEqual([r["code"] for r in nights["Hyjal Summit B"]["reports"]], ["BBBBbbbb2222"])
+        self.assertEqual(third["id"], nights["Hyjal Summit A"]["id"])
+        # Onyxia is over when her part is: the logs going on in Hyjal don't keep it running
+        self.assertEqual(raid_nights.last_activity_ms(nights["Onyxia's Lair"]), EVENING + 5 * MINUTE)
+        self.assertEqual(raid_nights.first_start(nights["Hyjal Summit A"]), raid_nights.from_ms(EVENING + 55 * MINUTE))
+        self.assertEqual(raid_nights.nights_of("AAAAaaaa1111"),
+                         [onyxia, nights["Hyjal Summit A"]["id"]])
+        # the logs' kills per raid
+        self.assertEqual(raid_nights.piece_kills(nights["Hyjal Summit A"]["id"])["CCCCcccc3333"]["P00"], 2)
+        self.assertEqual(raid_nights.piece_kills(onyxia)["BBBBbbbb2222"]["P00"], 1)
+
+    def test_a_log_starting_in_the_second_raid_leaves_its_first_night(self):
+        # a team B logger started late and was grouped with the Onyxia night by time; their first
+        # boss is in Hyjal, so the log moves to its own night and the Onyxia night keeps the rest
+        raid_nights.add_report("AAAAaaaa1111", info=evening_log(TEAM_A, hyjal_until=80))
+        late, _ = raid_nights.add_report("BBBBbbbb2222", info={"title": "x", "start_ms": EVENING - 10 * MINUTE})
+        onyxia = late["id"]
+        self.assertEqual(raid_nights.get(onyxia)["zone_name"], "Onyxia's Lair")
+        raid_nights.update_report("BBBBbbbb2222", evening_log(TEAM_B, onyxia=False, hyjal_until=80))
+        self.assertEqual([r["code"] for r in raid_nights.get(onyxia)["reports"]], ["AAAAaaaa1111"])
+        self.assertEqual(len(raid_nights.recent()), 3)
+        # a log on a night of its own that turns out to be team B's Hyjal: it joins them, and the
+        # night it leaves empty is deleted
+        alone, _ = raid_nights.add_report("CCCCcccc3333", info={"title": "x", "start_ms": EVENING + 600 * MINUTE})
+        result = raid_nights.update_report("CCCCcccc3333", evening_log(TEAM_B, onyxia=False, hyjal_until=100))
+        self.assertEqual([n["id"] for n in result["deleted"]], [alone["id"]])
+        self.assertEqual(raid_nights.find_report("CCCCcccc3333")["night_id"],
+                         next(n["id"] for n in raid_nights.recent() if n["zone_name"] == "Hyjal Summit"
+                              and "BBBBbbbb2222" in [r["code"] for r in n["reports"]]))
+        self.assertIsNone(raid_nights.get(alone["id"]))
+
+    def test_moving_and_removing_a_part(self):
+        raid_nights.add_report("AAAAaaaa1111", info=evening_log(TEAM_A, hyjal_until=80))
+        raid_nights.add_report("BBBBbbbb2222", info=evening_log(TEAM_B, hyjal_until=80, owner="Jaina"))
+        nights = self.nights()
+        onyxia, team_a, team_b = (nights[k]["id"] for k in ("Onyxia's Lair", "Hyjal Summit A", "Hyjal Summit B"))
+        with self.assertRaises(RaidNightError):  # Onyxia's part can't go on a Hyjal night
+            raid_nights.move_report("AAAAaaaa1111", team_b, from_night=onyxia)
+        with self.assertRaises(RaidNightError):
+            raid_nights.move_report("CCCCcccc3333", team_b)
+        moved = raid_nights.move_report("BBBBbbbb2222", team_a, from_night=team_b)
+        self.assertEqual(moved["deleted"]["id"], team_b)
+        self.assertEqual(sorted(r["code"] for r in raid_nights.get(team_a)["reports"]),
+                         ["AAAAaaaa1111", "BBBBbbbb2222"])
+        # taking one part off keeps the log on its other night, and the part isn't placed again
+        removed = raid_nights.remove_report("BBBBbbbb2222", from_night=team_a)
+        self.assertIsNone(removed["deleted"])
+        self.assertEqual([r["code"] for r in raid_nights.get(team_a)["reports"]], ["AAAAaaaa1111"])
+        raid_nights.update_report("BBBBbbbb2222", evening_log(TEAM_B, hyjal_until=100, owner="Jaina"))
+        self.assertEqual(len(raid_nights.recent()), 2)
+        self.assertEqual(raid_nights.nights_of("BBBBbbbb2222"), [onyxia])
+        # its last part: the whole log goes
+        raid_nights.remove_report("BBBBbbbb2222", from_night=onyxia)
+        self.assertIsNone(raid_nights.find_report("BBBBbbbb2222"))
+        self.assertEqual(raid_nights.pieces("BBBBbbbb2222"), [])
+
+    def test_attendance_counts_an_evening_once(self):
+        raid_nights.add_report("AAAAaaaa1111", info=evening_log(TEAM_A, hyjal_until=100))
+        raid_nights.add_report("BBBBbbbb2222", info=evening_log(TEAM_B, hyjal_until=100, owner="Jaina"))
+        for night in raid_nights.recent():
+            raid_nights.tag(night["id"], "main", by="Mike")
+            kills = raid_nights.merge_kill_counts(list(raid_nights.piece_kills(night["id"]).values()))
+            raid_nights.store_players(night["id"], kills, primary_code=None)
+            raid_nights.mark_processed(night["id"], by="Mike", auto=False)
+        older = self.main_night(1, {"P30": 2})
+        evenings = raid_nights.main_window(3)
+        self.assertEqual(len(evenings), 2)
+        self.assertEqual(evenings[0]["id"], older["id"])
+        tonight = evenings[1]
+        self.assertEqual(len(tonight["night_ids"]), 3)
+        self.assertEqual(tonight["zone_name"], "Onyxia's Lair + Hyjal Summit")
+        players = raid_nights.evening_players(evenings)
+        # the most kills in one of the evening's raids (two Hyjal bosses), not the sum with Onyxia
+        self.assertEqual(players[tonight["id"]]["P30"], 2)
+        self.assertEqual(players[tonight["id"]]["P39"], 2)
+
+        hyjal_b = next(i for i in tonight["night_ids"] if i != tonight["id"]
+                       and "BBBBbbbb2222" in [r["code"] for r in raid_nights.get(i)["reports"]]
+                       and raid_nights.get(i)["zone_name"] == "Hyjal Summit")
+        raid_attendance.excuse(hyjal_b, 12, reason="", by="Mike")
+        self.assertIn(12, raid_attendance.evening_excusals(evenings)[tonight["id"]])
+        raid_attendance.unexcuse(tonight["id"], 12)  # from the evening: its other raids too
+        self.assertEqual(raid_attendance.evening_excusals(evenings)[tonight["id"]], {})
+
+
 class FakeWcl:
     client_id = client_secret = "x"
 
@@ -282,16 +476,19 @@ class FakeWcl:
         self.kills = {}
         self.fail = set()
         self.infos = {}
+        self.logs = {}  # code: a whole get_report_fights() answer
         self.info_calls = 0
 
-    async def get_report_info(self, code):
+    async def get_report_fights(self, code):
         self.info_calls += 1
-        return self.infos.get(code) or info(EVENING, end_ms=EVENING + 60 * MINUTE)
-
-    async def get_report_kill_counts(self, code):
         if code in self.fail:
             raise RuntimeError("down")
-        return self.kills.get(code, {})
+        if code in self.logs:
+            return dict(self.logs[code])
+        found = dict(self.infos.get(code) or info(EVENING, end_ms=EVENING + 60 * MINUTE))
+        found["fights"] = kill_fights(self.kills.get(code) or {}, start_ms=found["start_ms"],
+                                      end_ms=found.get("end_ms"))
+        return found
 
     def summary_is_older_than(self, code, end_ms):
         return False
@@ -371,6 +568,37 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
             await self.cog.watch(at(1803))
             self.assertEqual(self.wcl.info_calls, calls)  # nothing to do: WarcraftLogs isn't asked
 
+    async def test_watch_splits_an_evening_and_finishes_each_raid(self):
+        store_raids()
+        at = lambda minutes: raid_nights.from_ms(EVENING + minutes * MINUTE)  # noqa: E731
+        shown = []
+        self.cog.show = mock.AsyncMock(side_effect=lambda night_id: shown.append(night_id))
+        with mock.patch.multiple(config, RAID_ZONE_IDS=[HYJAL, ONYXIA], RAID_PREVIOUS_ZONE_IDS=[],
+                                 RAID_MAIN_DAYS=["thu"], RAID_LOG_AUTO_TAG="tag", RAID_LOG_IDLE_MINUTES=40,
+                                 RAID_LOG_FINISH_WHEN_OVER=True, RAID_AFTER_MAIN="nothing"):
+            self.wcl.logs = {"AAAAaaaa1111": evening_log(TEAM_A), "BBBBbbbb2222": evening_log(TEAM_B, owner="Jaina")}
+            await self.cog.ingest(["AAAAaaaa1111", "BBBBbbbb2222"], seen_at=at(-15))
+            onyxia = raid_nights.find_report("AAAAaaaa1111")["night_id"]
+            self.wcl.logs = {"AAAAaaaa1111": evening_log(TEAM_A, hyjal_until=80),
+                             "BBBBbbbb2222": evening_log(TEAM_B, hyjal_until=80, owner="Jaina")}
+            calls = self.wcl.info_calls
+            shown.clear()
+            await self.cog.watch(at(85))
+            self.assertEqual(self.wcl.info_calls - calls, 2)  # each log once
+            nights = raid_nights.recent()
+            self.assertEqual(len(nights), 3)
+            self.assertTrue({n["id"] for n in nights} <= set(shown))  # new nights get their message
+            # Onyxia ended at 19:05: over and finished with everyone; the Hyjal groups still run
+            found = raid_nights.get(onyxia)
+            self.assertEqual((found["kind"], found["status"]), ("main", "processed"))
+            self.assertEqual(len(raid_nights.players(onyxia)), 40)
+            hyjal = [n for n in nights if n["id"] != onyxia]
+            self.assertTrue(all(n["status"] == "open" and n["kind"] == "main" for n in hyjal))
+            await self.cog.watch(at(130))
+            for night in hyjal:
+                self.assertEqual(raid_nights.get(night["id"])["status"], "processed")
+                self.assertEqual(len(raid_nights.players(night["id"])), 20)
+
     async def test_after_the_raid(self):
         sent = []
 
@@ -421,7 +649,9 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[0]["date_guess"], "2026-12-10")
 
 
-class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
+class ApiCase(Scoped, unittest.IsolatedAsyncioTestCase):
+    """A dashboard with the raid-log and attendance cogs, as a moderator."""
+
     async def asyncSetUp(self):
         self.levels = {"moderator"}
 
@@ -438,6 +668,7 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         bot = SimpleNamespace(guilds=[guild], latency=0.05, is_ready=lambda: True, is_closed=lambda: False, user=None,
                               store=SimpleNamespace(items=lambda: [], set=mock.Mock()), get_channel=lambda cid: None,
                               blizzard=object(), wcl=self.wcl, get_cog=lambda name: cogs.get(name))
+        self.cogs = cogs
         cogs["RaidLogsCog"] = RaidLogsCog(bot)
         cogs["AttendanceCog"] = AttendanceCog(bot)
         roster.store_roster([char(3, 30, name="Jaina", surname="Proud")], "encore")
@@ -457,6 +688,9 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         for p in self._patches:
             p.stop()
 
+
+
+class ApiTests(ApiCase):
     async def test_raid_flow(self):
         resp = await self.client.post("/api/raids/reports", json={"link": "https://forever.warcraftlogs.com/reports/"
                                                                           "AAAAaaaa1111#fight=3"}, headers=self.headers)
@@ -494,8 +728,32 @@ class ApiTests(Scoped, unittest.IsolatedAsyncioTestCase):
         resp = await self.client.post(f"/api/raids/{night}/summary", headers=self.headers)
         self.assertEqual(resp.status, 400)  # raid summaries are off here
 
-        resp = await self.client.delete("/api/raids/reports/AAAAaaaa1111", headers=self.headers)
+        resp = await self.client.delete("/api/raids/reports/AAAAaaaa1111?night=x", headers=self.headers)
+        self.assertEqual(resp.status, 400)
+        resp = await self.client.delete(f"/api/raids/reports/AAAAaaaa1111?night={night}", headers=self.headers)
         self.assertEqual((await resp.json())["deleted"], night)
+
+    async def test_moving_a_part(self):
+        store_raids()
+        self.wcl.logs = {"AAAAaaaa1111": evening_log(TEAM_A, hyjal_until=80),
+                         "BBBBbbbb2222": evening_log(TEAM_B, hyjal_until=80, owner="Jaina")}
+        for code in self.wcl.logs:
+            resp = await self.client.post("/api/raids/reports", json={"link": code}, headers=self.headers)
+            self.assertEqual(resp.status, 200)
+        listing = await (await self.client.get("/api/raids")).json()
+        self.assertEqual(len(listing["nights"]), 3)
+        onyxia = next(n for n in listing["nights"] if n["zone_name"] == "Onyxia's Lair")
+        self.assertTrue(all(r["split"] and r["fights"] >= 1 for r in onyxia["reports"]))
+        team_b = next(n for n in listing["nights"] if n["zone_name"] == "Hyjal Summit"
+                      and n["reports"][0]["code"] == "BBBBbbbb2222")
+        team_a = next(n for n in listing["nights"] if n["zone_name"] == "Hyjal Summit" and n["id"] != team_b["id"])
+        resp = await self.client.post("/api/raids/reports/BBBBbbbb2222/move",
+                                      json={"night_id": team_b["id"], "from": onyxia["id"]}, headers=self.headers)
+        self.assertEqual(resp.status, 400)  # Onyxia's part can't go on a Hyjal night
+        resp = await self.client.post("/api/raids/reports/BBBBbbbb2222/move",
+                                      json={"night_id": team_a["id"], "from": team_b["id"]}, headers=self.headers)
+        body = await resp.json()
+        self.assertEqual((body["deleted"], len(body["night"]["reports"])), (team_b["id"], 2))
 
     async def test_reviewers_are_refused(self):
         self.levels = {"reviewer"}

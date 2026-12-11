@@ -142,7 +142,8 @@ _REVIEW_EXPLAINER = (
 _ATTENDANCE_EXPLAINER = (
     "**How attendance works**\n"
     "To be Regular-eligible, someone needs to be in at least `{min_kills}` boss kill(s) in `{min_attended}` "
-    "of the last `{window}` main raids.\n"
+    "of the last `{window}` main raids. Main raids of the same evening count as one (for example Onyxia, "
+    "then either Hyjal group).\n"
     "\n"
     "**📋 Main raids**: the raids that count. When a log is started on WarcraftLogs it shows up in the "
     "raid-log channel; tag it **Main raid** and it's counted once it's finished (by a moderator, or on its "

@@ -743,12 +743,34 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    the raid and the start time from WarcraftLogs itself (one small request).
    Without it, add logs on the Raid nights page.
 2. **Raid-log channel** (same place), visible to raiders: one message per
-   raid night, listing its logs, with the buttons to tag it (organizers:
-   the Organizer role, and moderators) and Finish raid (moderators).
-3. **Same raid, one night**: a log joins an open night of the same date and
-   raid when it starts within "Same raid when logs start within" (20 minutes)
-   of one of its logs. A wrong guess is fixed on the Raid nights page (move a
-   log to another night, or a night of its own).
+   raid night with the buttons to tag it (organizers: the Organizer role,
+   and moderators) and Finish raid (moderators). At the top: the night's
+   name (the raid, or a name you give it on the Raid nights page with the
+   pencil next to its title, e.g. "Hyjal, group 2"), the raid's date and
+   when it started. Below that, by default: the tag and status, the bot's
+   suggested tag, the last fight, the bosses killed, the **players** in the
+   logs (they appear with the first boss pull; an empty live log shows
+   none yet) and the logs. What it shows, in which order and with which
+   options (names or just a count, class icons, kills per player, unlinked
+   characters marked) is set on **Raid nights, Message layout**, with a
+   preview of a real raid night; saving redraws the recent nights'
+   messages.
+3. **Same raid, one night**: a new log joins an open night of the same date
+   and raid when it starts within "Same raid when logs start within" (20
+   minutes) of one of its logs.
+   **Several raids in one log**: people often log the whole evening, for
+   example Onyxia with everyone and then two Hyjal groups at the same time.
+   Once a log has boss fights, the bot cuts it per raid, and each part joins
+   the raid night of that raid and day it shares the most players with (at
+   least "Same raid group when players overlap", 50%), else a night of its
+   own. That evening then gives three raid nights (Onyxia, Hyjal group A,
+   Hyjal group B), and a log shows on each night it has a part on ("Onyxia's
+   Lair part"). Each night is tagged, ends and is finished on its own, and
+   only its own raid's boss kills count. Nobody has to restart their log
+   between raids. A wrong guess is fixed on the Raid nights page (move a
+   log, or its part on that night, to another night of the same raid, or a
+   night of its own; removing a part leaves the log's other parts where they
+   are).
 4. **Tag suggestions** (Settings, Features, Raid logs): pick your "Main raid
    days" and the times main raids start between. Once WarcraftLogs knows
    the raid (the first boss fight), the bot guesses the tag: a current raid
@@ -759,15 +781,21 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    tagged by the bot itself, once (a reset or another tag by an organizer
    sticks).
 5. **End of the raid**: every 10 minutes the logs of running raids are read
-   (1 WarcraftLogs point per log). A raid whose logs had fights and got
-   nothing new for "Raid is over after" (40 minutes) looks over, and a main
+   (about 3 WarcraftLogs points per log). A raid that had fights and got no
+   new fights of that raid for "Raid is over after" (40 minutes) looks over
+   (so Onyxia is over 40 minutes after her last fight, even though the logs
+   go on in Hyjal), and a main
    or alt raid is then finished ("Finish raids when they're over"). If the
    raid carries on later that day, its logs are read again once it's over
    again. A logger left running keeps a log going, so the time below stays
    the fallback.
 6. **Finishing**: Finish raid, when it's over (above), or at the latest at
-   "Finish raids automatically at" (23:59) in the guild's time zone
-   (Settings, Guild, Time zone). Finishing a main raid updates attendance.
+   "Finish raids automatically at" (04:00) in the guild's time zone
+   (Settings, Guild, Time zone). A time before 12:00 means the next
+   morning: the raid day then runs until that time, so a group that kills
+   its last boss at 00:15 still belongs to the evening it started (a log
+   started at 00:30 too). Older setups saved 23:59; change it there if a
+   raid can run past midnight. Finishing a main raid updates attendance.
    Nights still untagged or Other at that time are closed; tagging one later
    on the dashboard opens it again.
 7. **After the raid** ("After a main raid", "After an alt raid"): nothing,
@@ -776,21 +804,29 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    loot: add it afterwards with the 🎁 button on the summary; moderators
    are told it's posted). When the bot can't post it (no forum, a raid that
    doesn't count), moderators get the button instead, and the reason shows
-   on the Raid nights page, which can also post the summary. A raid that
+   on the Raid nights page, which can also post the summary. When a log has
+   several raids in it, the summary of a night covers only that raid's
+   fights (bosses, trash, deaths and parses of that part of the log), so
+   Onyxia and each Hyjal group get their own summary. A raid that
    went on after its summary was posted is read again and moderators are
    told to use 🔄 Regenerate. The texts of these notices are on the Bot
    messages page.
 8. **Attendance channel** (Settings, Features, Attendance): the explainer, the
-   main raids that count, and the overview (who can become Regular, who's
+   main raids that count, and the overview. Main raids of the same evening
+   count as one raid (Onyxia and either Hyjal group: present if in one of
+   them; an excusal for one of them covers the evening), so a split group
+   doesn't count twice. Onyxia only counts when it's tagged Main raid (who can become Regular, who's
    below the threshold, who is left out, and characters in the raids that
    aren't linked to anyone). Who is who comes from the guild roster's links
    (`/character`): every linked character counts, alts included; members
    without one are matched by nickname and marked ⚠️.
 
-WarcraftLogs points: finishing a night reads each of its logs once (about
-27 points for a full raid), reused by the raid summary. Watching running
-raids costs 1 point per log per check (about 6 an hour per log), only until
-the day's finish time; with suggestions off and "Raid is over after" at 0,
+WarcraftLogs points: reading a log's fights costs about 3 points; finishing
+a night reads each of its logs once (logs just read by the check aren't
+read again), and the raid summary reads its own (about 27 points). Watching
+running raids costs about 3 points per log per check (about 18 an hour per
+log, each log once however many nights it's on), only until the day's
+finish time; with suggestions off and "Raid is over after" at 0,
 nothing is watched. Attendance costs nothing after that.
 
 Upgrading from the TBC version: the old attendance log list, alt links,

@@ -977,8 +977,15 @@ export interface RaidReport {
   owner: string | null;
   zone_name: string | null;
   start: string | null;
-  /** Null (or the start) while the log is still live. */
+  /** This raid's part of the log when it covers several raids, else the log's start and end. */
   end: string | null;
+  /** The whole log: its end is null (or its start) while it's still live. */
+  log_start: string | null;
+  log_end: string | null;
+  /** Fights of this raid in the log (0 before the first boss pull). */
+  fights: number;
+  /** The log covers other raids too, which are on other raid nights. */
+  split: boolean;
   added_by: string | null;
 }
 
@@ -986,6 +993,7 @@ export interface RaidNight {
   id: number;
   raid_date: string;
   label: string;
+  name: string | null;
   kind: RaidKind;
   status: RaidStatus;
   zone_name: string | null;
@@ -1063,7 +1071,9 @@ export interface AttendancePerson {
 }
 
 export interface AttendanceOverview {
-  nights: { id: number; raid_date: string; zone_name: string | null; label: string; players: number }[];
+  /** Evenings with a finished main raid, oldest first: main raids of one evening count as one.
+   * `id` is the evening's first raid night (excusals go there); `zone_name` joins its raids. */
+  nights: { id: number; night_ids: number[]; raid_date: string; zone_name: string | null; label: string; players: number }[];
   window: number;
   min_attended: number;
   min_kills: number;

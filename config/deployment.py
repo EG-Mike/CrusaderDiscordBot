@@ -716,12 +716,21 @@ ORGANIZER_ROLE_ID = 1337905891667742770
 # Alt that wasn't finished by hand is finished at this time on its date;
 # untagged and "Other" nights are closed. A fixed time rather than
 # WarcraftLogs' "report ended", which looks the same as a raid paused
-# between two nights.
-RAID_LOG_AUTO_SUMMARIZE_TIME = "23:59"
+# between two nights. A time before 12:00 is the next morning, and logs and
+# fights until then belong to the evening before (a raid past midnight
+# stays on one raid night).
+RAID_LOG_AUTO_SUMMARIZE_TIME = "04:00"
 
 # Reports of the same raid started this many minutes apart (several people
 # logging) go on one raid night.
 RAID_LOG_DUPLICATE_WINDOW_MINUTES = 20
+
+# A log often runs all evening and covers several raids (e.g. Onyxia with
+# everyone, then two Hyjal groups). Each log is cut per raid and every
+# piece joins the raid night of the same raid and date whose players it
+# shares at least this percentage of (of the smaller group); otherwise it
+# starts a night of its own.
+RAID_LOG_SAME_RAID_OVERLAP = 50
 
 # When the main raids are: weekdays ("mon".."sun") and the window their
 # first log starts in ("HH:MM", GUILD_TIMEZONE). A night of a current raid

@@ -289,12 +289,19 @@ CATALOG: Dict[str, Entry] = {
                                          "tag and finish it. Empty: raids are only on the Raids page."),
     "RAID_LOG_AUTO_SUMMARIZE_TIME": Entry(
         "raid_logs", "Finish raids automatically at",
-        "Raids tagged main or alt that weren't finished by hand are finished at this time on the day of the raid, "
-        "and untagged ones are closed (24-hour clock, the guild's time zone).", unit="HH:MM"),
+        "Raids tagged main or alt that weren't finished by hand are finished at this time, and untagged ones are "
+        "closed (24-hour clock, the guild's time zone). A time before 12:00 means the next morning: a raid that "
+        "goes on past midnight then stays on the same raid night.", unit="HH:MM"),
     "RAID_LOG_DUPLICATE_WINDOW_MINUTES": Entry(
         "raid_logs", "Same raid when logs start within",
         "Logs of the same raid started this close together go on one raid night (several people logging).",
         unit="minutes", advanced=True),
+    "RAID_LOG_SAME_RAID_OVERLAP": Entry(
+        "raid_logs", "Same raid group when players overlap",
+        "A log that covers several raids (for example everyone in Onyxia, then two Hyjal groups) is split per "
+        "raid. Each part joins the raid night of that raid and day it shares at least this share of players "
+        "with; otherwise it gets a raid night of its own.",
+        unit="%", advanced=True),
 
     "RAID_MAIN_DAYS": Entry(
         "raid_logs", "Main raid days",

@@ -1,10 +1,12 @@
 """
 Attendance for the Regular role, from raid nights (raid_nights.py).
 
-Counted over the ATTENDANCE_WINDOW most recent finished main raids. A
-member attended a raid when one of their characters was in at least
-ATTENDANCE_MIN_KILLS_PER_LOG of its boss kills, or when a moderator excused
-them for it. Who is who comes from the guild roster's links (roster.py:
+Counted over the ATTENDANCE_WINDOW most recent evenings with a finished
+main raid; several main raids of one evening (Onyxia with everyone, then
+two Hyjal groups) count as one (raid_nights.main_window). A member
+attended an evening when one of their characters was in at least
+ATTENDANCE_MIN_KILLS_PER_LOG of the boss kills of one of its main raids,
+or when a moderator excused them for one of them. Who is who comes from the guild roster's links (roster.py:
 `/character` in Discord, the Roster page): every character a member has
 linked counts, so raiding on an alt counts too. A member without linked
 characters is matched by their server nickname instead, and flagged, since
@@ -54,6 +56,20 @@ def excusals(night_ids: Iterable[int]) -> Dict[int, Dict[int, dict]]:
     return found
 
 
+def evening_excusals(evenings: List[dict]) -> Dict[int, Dict[int, dict]]:
+    """{evening id: {discord id: excusal}}: an excusal for any main raid of
+    the evening counts for the evening."""
+    by_night = excusals(i for e in evenings for i in e.get("night_ids") or [e["id"]])
+    found: Dict[int, Dict[int, dict]] = {}
+    for e in evenings:
+        merged: Dict[int, dict] = {}
+        for night_id in e.get("night_ids") or [e["id"]]:
+            for discord_id, excusal in (by_night.get(night_id) or {}).items():
+                merged.setdefault(discord_id, excusal)
+        found[e["id"]] = merged
+    return found
+
+
 def excuse(night_id: int, discord_id: int, *, reason: str, by: str):
     night = raid_nights.require(night_id)
     if night["kind"] != "main":
@@ -65,8 +81,15 @@ def excuse(night_id: int, discord_id: int, *, reason: str, by: str):
 
 
 def unexcuse(night_id: int, discord_id: int):
-    cursor = db.execute("DELETE FROM attendance_excusals WHERE night_id = ? AND discord_id = ?",
-                        (int(night_id), int(discord_id)))
+    """Takes back an excusal for a main raid, and for the other main raids
+    of the same evening (they count as one)."""
+    night = raid_nights.get(night_id)
+    ids = [int(night_id)]
+    if night is not None:
+        ids += [i for i in raid_nights.main_nights_on(night["raid_date"]) if i != night["id"]]
+    marks = ",".join("?" * len(ids))
+    cursor = db.execute(f"DELETE FROM attendance_excusals WHERE discord_id = ? AND night_id IN ({marks})",
+                        [int(discord_id)] + ids)
     if not cursor.rowcount:
         raise raid_nights.RaidNightError("That member wasn't excused for that raid.")
     raid_nights.changed(int(night_id))
@@ -228,13 +251,13 @@ def overview(guild) -> dict:
     members (no WarcraftLogs requests)."""
     window = int(config.ATTENDANCE_WINDOW or 0)
     nights = raid_nights.main_window(window)
-    ids = [n["id"] for n in nights]
-    players_by_night = raid_nights.players_for(ids)
-    result = compute(tracked_members(guild), roster.characters(), nights, players_by_night, excusals(ids),
-                     exclusions(), min_attended=int(config.ATTENDANCE_MIN_ATTENDED or 0),
+    players_by_night = raid_nights.evening_players(nights)
+    result = compute(tracked_members(guild), roster.characters(), nights, players_by_night,
+                     evening_excusals(nights), exclusions(), min_attended=int(config.ATTENDANCE_MIN_ATTENDED or 0),
                      min_kills=int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1))
-    result["nights"] = [{"id": n["id"], "raid_date": n["raid_date"], "zone_name": n["zone_name"],
-                         "label": raid_nights.label(n), "players": len(players_by_night.get(n["id"]) or {})}
+    result["nights"] = [{"id": n["id"], "night_ids": n["night_ids"], "raid_date": n["raid_date"],
+                         "zone_name": n["zone_name"], "label": raid_nights.label(n),
+                         "players": len(players_by_night.get(n["id"]) or {})}
                         for n in nights]
     result["window"] = window
     result["min_attended"] = int(config.ATTENDANCE_MIN_ATTENDED or 0)

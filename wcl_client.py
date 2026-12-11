@@ -21,7 +21,7 @@ import time
 import asyncio
 import logging
 from collections import Counter
-from typing import Optional
+from typing import Optional, Tuple
 import aiohttp
 
 import config
@@ -57,8 +57,22 @@ def site_url(path: str = "") -> str:
     return f"https://{site()}/{path.lstrip('/')}"
 
 
+def part_ref(report_code: str, zone_id: Optional[int]) -> str:
+    """How the raid summary names one raid's part of a log that covers
+    several (raid_nights.py): "CODE:ZONE". A plain code is the whole log."""
+    return f"{report_code}:{int(zone_id)}" if zone_id else report_code
+
+
+def split_ref(ref: str) -> Tuple[str, Optional[int]]:
+    """(report code, raid zone id or None) of a report code or part_ref."""
+    code, _, zone = (ref or "").partition(":")
+    return code, (int(zone) if zone.isdigit() else None)
+
+
 def report_url(report_code: str, fight_id=None) -> str:
-    return site_url(f"reports/{report_code}" + (f"#fight={fight_id}" if fight_id else ""))
+    """The report on WarcraftLogs (a part_ref links to its whole log)."""
+    code, _ = split_ref(report_code)
+    return site_url(f"reports/{code}" + (f"#fight={fight_id}" if fight_id else ""))
 
 
 def character_url(region: str, server_slug: str, name: str) -> str:
@@ -75,6 +89,7 @@ def guild_url(guild_id) -> str:
 # it's WCL-specific, not generic Discord-bot logic).
 REPORT_LINK_RE = re.compile(r"(?:reports/|^)([A-Za-z0-9]{8,20})(?:[/#].*)?$")
 REPORT_CODE_RE = re.compile(r"[A-Za-z0-9]{8,20}")
+PART_REF_RE = re.compile(r"[A-Za-z0-9]{8,20}:\d{1,9}")
 # A report link anywhere in a message (any WarcraftLogs site).
 REPORT_URL_IN_TEXT_RE = re.compile(r"warcraftlogs\.com/reports/([A-Za-z0-9]{8,20})")
 
@@ -89,8 +104,10 @@ def report_codes_in(text: str) -> list:
 
 
 def extract_report_code(link: str) -> str:
-    """Accepts a bare report code or a full WCL report URL."""
+    """Accepts a bare report code, a part_ref or a full WCL report URL."""
     link = link.strip().rstrip("/")
+    if PART_REF_RE.fullmatch(link):
+        return link
     match = REPORT_LINK_RE.search(link)
     return match.group(1) if match else link
 
@@ -204,6 +221,7 @@ query ReportFightsAndRankings($code: String!) {
         bossPercentage
         fightPercentage
         friendlyPlayers
+        gameZone { id }
       }
       masterData { actors(type: "Player") { id name subType } }
       rankings
@@ -410,6 +428,23 @@ query ReportInfo($code: String!) {
 }
 """
 
+# A report's info plus its fights with who was in them and where they
+# happened (about three points): enough to split a log that covers several
+# raids into one piece per raid (raid_nights.py). gameZone is the in-game
+# map, not the WarcraftLogs zone; the boss fights' encounter ids say which
+# raid a map belongs to.
+REPORT_FIGHTS_QUERY = """
+query ReportFights($code: String!) {
+  reportData {
+    report(code: $code) {
+      title startTime endTime zone { id name } owner { name }
+      fights { id encounterID kill startTime endTime gameZone { id } friendlyPlayers }
+      masterData { actors(type: "Player") { id name } }
+    }
+  }
+}
+"""
+
 RATE_LIMIT_FIELDS = "rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }"
 
 
@@ -519,8 +554,13 @@ class WarcraftLogsClient:
         next time they're needed. Used when a fight-inclusion/exclusion rule
         changes (e.g. config.EXCLUDED_ENCOUNTER_IDS) so already-imported
         reports pick up the correction without a full re-import - see
-        cogs/tier_retrospective.py's cache-refresh command."""
+        cogs/tier_retrospective.py's cache-refresh command. A plain code
+        also drops the cached parts of that log (part_ref)."""
         self._report_cache.delete(report_code)
+        if ":" not in report_code:
+            for key, _ in list(self._report_cache.items()):
+                if str(key).startswith(report_code + ":"):
+                    self._report_cache.delete(key)
 
     async def _get_token(self) -> str:
         if self._token and time.time() < self._token_expires_at - 30:
@@ -1035,7 +1075,9 @@ class WarcraftLogsClient:
 
     async def get_report_summary(self, report_code: str) -> dict:
         """
-        THE single per-report fetch point. Everything any feature needs from
+        THE single per-report fetch point. `report_code` may be a part_ref
+        ("CODE:ZONE"): then only that raid's fights of the log count (every
+        table, the kills and the parses), cached under the part_ref. Everything any feature needs from
         a WCL report - fight list (incl. wipes/trash, not just kills),
         parse rankings, deaths, damage done, the attendance kill-count
         tally - is fetched here ONCE per
@@ -1070,7 +1112,9 @@ class WarcraftLogsClient:
             "dispels": {name: dispel_count},                  # best-effort
           }
         """
-        cached = self._report_cache.get(report_code)
+        ref = report_code
+        report_code, zone_id = split_ref(ref)
+        cached = self._report_cache.get(ref)
         if cached is not None and _SUMMARY_KEYS.issubset(cached.keys()):
             log.debug("Report %s: cache hit, skipping WCL fetch", report_code)
             return cached
@@ -1095,7 +1139,7 @@ class WarcraftLogsClient:
                     "damage_done": {}, "healing_done": {}, "overheal_pct": {}, "overheal_raw": {}, "activity": {},
                     "potion_casts": {}, "interrupts": {}, "dispels": {},
                 }
-                self._report_cache.set(report_code, **empty)
+                self._report_cache.set(ref, **empty)
                 return empty
 
             # Off-tier content (old raids farmed in the same log - see
@@ -1121,6 +1165,15 @@ class WarcraftLogsClient:
                 if f.get("encounterID") not in config.EXCLUDED_ENCOUNTER_IDS
                 and not (f.get("encounterID") is None and (f.get("name") or "") in config.EXCLUDED_TRASH_FIGHT_NAMES)
             ]
+            if zone_id is not None:
+                # One raid of a log that covers several (part_ref): only its
+                # fights, so every table below is about that raid alone.
+                import raids  # here: raids imports this module
+                zone_of = raids.fight_zones(
+                    [{"id": f.get("id"), "encounter_id": f.get("encounterID"),
+                      "map_id": (f.get("gameZone") or {}).get("id")} for f in report.get("fights") or []],
+                    (report.get("zone") or {}).get("id"))
+                fights = [f for f in fights if zone_of.get(f["id"]) == zone_id]
             all_fight_ids = [f["id"] for f in fights]
             kill_fight_ids = {f["id"] for f in fights if f["kill"]}
 
@@ -1135,7 +1188,8 @@ class WarcraftLogsClient:
                         name = names_by_actor.get(actor_id)
                         if name:
                             kill_counts[name] = kill_counts.get(name, 0) + 1
-            parses = self._parse_rankings(report.get("rankings"))
+            parses = [p for p in self._parse_rankings(report.get("rankings"))
+                      if zone_id is None or p.get("fight_id") in set(all_fight_ids)]
             deaths = await self._fetch_deaths(session, headers, report_code, all_fight_ids)
             damage_done = await self._fetch_damage_done(session, headers, report_code, all_fight_ids)
             healing_done, overheal_pct, overheal_raw = await self._fetch_healing_done(
@@ -1198,7 +1252,7 @@ class WarcraftLogsClient:
             )
             return summary
 
-        self._report_cache.set(report_code, **summary)
+        self._report_cache.set(ref, **summary)
         return summary
 
     async def get_report_zone(self, report_code: str):
@@ -1225,14 +1279,46 @@ class WarcraftLogsClient:
                 "zone_id": zone.get("id"), "zone_name": zone.get("name"),
                 "start_ms": report.get("startTime"), "end_ms": report.get("endTime")}
 
+    async def get_report_fights(self, report_code: str) -> Optional[dict]:
+        """get_report_info() plus "fights": [{"id", "encounter_id" (0 for
+        trash), "kill", "start_ms", "end_ms" (epoch ms), "map_id" (in-game
+        map, or None), "players": [names]}], excluded encounters and trash
+        (EXCLUDED_ENCOUNTER_IDS) left out. None when WarcraftLogs has no
+        such report. Never cached: it's read to follow a live log."""
+        data = await self._query(REPORT_FIGHTS_QUERY, {"code": report_code})
+        report = (data.get("reportData") or {}).get("report")
+        if not report:
+            return None
+        zone = report.get("zone") or {}
+        start = report.get("startTime") or 0
+        names = {a["id"]: a["name"] for a in ((report.get("masterData") or {}).get("actors") or [])
+                 if a.get("name")}
+        excluded = set(config.EXCLUDED_ENCOUNTER_IDS or [])
+        fights = []
+        for f in report.get("fights") or []:
+            encounter = f.get("encounterID") or 0
+            if encounter and encounter in excluded:
+                continue
+            fights.append({
+                "id": f.get("id"), "encounter_id": encounter, "kill": bool(f.get("kill")),
+                "start_ms": start + (f.get("startTime") or 0), "end_ms": start + (f.get("endTime") or 0),
+                "map_id": (f.get("gameZone") or {}).get("id"),
+                "players": sorted({names[i] for i in f.get("friendlyPlayers") or [] if i in names}),
+            })
+        return {"title": report.get("title"), "owner": (report.get("owner") or {}).get("name"),
+                "zone_id": zone.get("id"), "zone_name": zone.get("name"),
+                "start_ms": report.get("startTime"), "end_ms": report.get("endTime"), "fights": fights}
+
     def summary_is_older_than(self, report_code: str, end_ms: Optional[int]) -> bool:
         """True when the cached summary of a report was read before the
         report reached `end_ms` (a live log read mid-raid), so it should be
         read again."""
-        cached = self._report_cache.get(report_code)
-        if not cached or not end_ms:
-            return False
-        return (cached.get("end_time") or 0) < end_ms
+        keys = [report_code] + [k for k, _ in self._report_cache.items() if str(k).startswith(report_code + ":")]
+        for key in keys:
+            cached = self._report_cache.get(key)
+            if cached and end_ms and (cached.get("end_time") or 0) < end_ms:
+                return True
+        return False
 
     async def get_report_role_composition(self, report_code: str) -> dict:
         """
@@ -1250,11 +1336,13 @@ class WarcraftLogsClient:
         fights. "classes" covers every character in the report - used
         elsewhere in a raid summary to prefix names with a class icon.
         """
-        summary = await self.get_report_summary(report_code)
+        ref = report_code
+        report_code, _ = split_ref(ref)
+        summary = await self.get_report_summary(ref)
         if not summary.get("fights"):
             return None
 
-        cached_entry = self._report_cache.get(report_code) or {}
+        cached_entry = self._report_cache.get(ref) or {}
         cached_composition = cached_entry.get("role_composition")
         if cached_composition is not None and "classes" in cached_composition:
             return cached_composition
@@ -1286,7 +1374,7 @@ class WarcraftLogsClient:
         composition = {"tanks": roles["tank"], "healers": roles["healer"], "dps": roles["dps"], "classes": classes}
         if summary.get("end_time"):  # a live report changes; see get_report_summary
             cached_entry["role_composition"] = composition
-            self._report_cache.set(report_code, **cached_entry)
+            self._report_cache.set(ref, **cached_entry)
         return composition
 
     async def get_report_aura_uptime(self, report_code: str, boss_fight_ids: list) -> dict:
@@ -1321,12 +1409,14 @@ class WarcraftLogsClient:
         Returns {ability_name: {"all_pct": float|None, "boss_pct": float|None,
                                   "top_player": str|None, "top_player_pct": float|None}}
         """
-        summary = await self.get_report_summary(report_code)
+        ref = report_code
+        report_code, _ = split_ref(ref)
+        summary = await self.get_report_summary(ref)
         if not summary.get("fights"):
             return {}
 
         cache_key_ids = sorted(boss_fight_ids)
-        cached_entry = self._report_cache.get(report_code) or {}
+        cached_entry = self._report_cache.get(ref) or {}
         cached = cached_entry.get("aura_uptime")
         if cached is not None and cached.get("boss_fight_ids") == cache_key_ids:
             return cached["data"]
@@ -1380,7 +1470,7 @@ class WarcraftLogsClient:
             result[name] = entry
 
         cached_entry["aura_uptime"] = {"boss_fight_ids": cache_key_ids, "data": result}
-        self._report_cache.set(report_code, **cached_entry)
+        self._report_cache.set(ref, **cached_entry)
         return result
 
     async def get_report_boss_only_totals(self, report_code: str, boss_fight_ids: list) -> dict:
@@ -1404,12 +1494,14 @@ class WarcraftLogsClient:
         boss_fight_ids (e.g. a report re-summarized under a different tier
         pick).
         """
-        summary = await self.get_report_summary(report_code)
+        ref = report_code
+        report_code, _ = split_ref(ref)
+        summary = await self.get_report_summary(ref)
         if not summary.get("fights"):
             return {}
 
         cache_key_ids = sorted(boss_fight_ids)
-        cached_entry = self._report_cache.get(report_code) or {}
+        cached_entry = self._report_cache.get(ref) or {}
         cached = cached_entry.get("boss_only_totals")
         if cached is not None and cached.get("boss_fight_ids") == cache_key_ids:
             return cached["data"]
@@ -1424,7 +1516,7 @@ class WarcraftLogsClient:
 
         data = {"damage_done": damage_done, "healing_done": healing_done, "overheal_raw": overheal_raw}
         cached_entry["boss_only_totals"] = {"boss_fight_ids": cache_key_ids, "data": data}
-        self._report_cache.set(report_code, **cached_entry)
+        self._report_cache.set(ref, **cached_entry)
         return data
 
     async def get_report_kill_counts(self, report_code: str) -> dict:

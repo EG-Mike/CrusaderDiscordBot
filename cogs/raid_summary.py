@@ -1905,8 +1905,9 @@ class RaidSummaryCog(commands.Cog):
                 await interaction.followup.send("Couldn't read the loot export text.", ephemeral=True)
                 return
 
-        report_code = _extract_report_code(report)
         tier_data = self._resolve_tier(tier)
+        # A log that covers several raids is summarised for the picked raid only.
+        report_code = raid_nights.summary_ref(_extract_report_code(report), tier_data.get("zone_id"))
 
         if report_code in self._reports_in_progress:
             await interaction.followup.send(
@@ -2019,9 +2020,9 @@ class RaidSummaryCog(commands.Cog):
         self._record_tier_report(tier_data["name"], report_code, raid_type)
         # The raid night of this log (raid_nights.py) links to its summary,
         # however it was posted.
-        night_report = raid_nights.find_report(report_code)
-        if night_report is not None:
-            raid_nights.set_summary(night_report["night_id"], url=thread.jump_url,
+        night_id = raid_nights.night_of_ref(report_code)
+        if night_id is not None:
+            raid_nights.set_summary(night_id, url=thread.jump_url,
                                     warning=("Posted without the forum tags " + ", ".join(missing_tags) + "."
                                              if missing_tags else None))
 
@@ -2045,6 +2046,7 @@ class RaidSummaryCog(commands.Cog):
                                           "Raid tiers), so it gets no summary."}
         if not tier["bosses"]:
             return {"ok": False, "error": f"The bosses of {tier['name']} aren't known yet; try again later."}
+        report_code = raid_nights.summary_ref(report_code, tier["zone_id"])
         if self._find_post_record(report_code) is not None:
             return {"ok": False, "error": "This log already has a raid summary."}
         if report_code in self._reports_in_progress:
