@@ -128,6 +128,21 @@ def zone_size(z: dict) -> Optional[int]:
     return max(sizes) if sizes else None
 
 
+def zone_sizes(z: Optional[dict]) -> List[int]:
+    """The group sizes WarcraftLogs lists for a raid, smallest first."""
+    return sorted({s for d in (z or {}).get("difficulties") or [] for s in d.get("sizes") or [] if isinstance(s, int)})
+
+
+def size_for(zone_id, players: int) -> Optional[int]:
+    """The raid size a group of `players` played: the smallest size the
+    raid comes in that fits them (Karazhan 10, a 10/25 raid with 14 people
+    25), or None when the raid's sizes aren't known."""
+    sizes = zone_sizes(zone(zone_id))
+    if not sizes:
+        return None
+    return next((s for s in sizes if s >= players), sizes[-1])
+
+
 def as_tier(zone_id) -> dict:
     """A raid as the raid features use it: {"name", "zone_id", "bosses": {name: id}, "size"}.
     A zone the bot hasn't read yet has no bosses until it has."""

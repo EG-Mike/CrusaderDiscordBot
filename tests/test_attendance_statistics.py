@@ -4,11 +4,13 @@ raids, without changing anything."""
 
 from types import SimpleNamespace
 
-from tests.test_raid_nights import ApiCase, FRESH, MOD, REGULAR, Scoped, info
+from tests.test_raid_nights import (ANETHERON, HYJAL, TEAM_A, WINTERCHILL, ApiCase, FRESH, MOD, REGULAR, Scoped,
+                                    evening_log, info, store_raids)
 from tests.test_roster import char
 
 import raid_attendance
 import raid_nights
+import raids
 import roster
 
 WEEK = 7 * 86_400_000
@@ -87,6 +89,35 @@ class StatisticsTests(Scoped):
         self.assertEqual((none["summary"]["raids"], none["summary"]["average_percent"]), (0, 0))
 
 
+class AnyRaidTests(Scoped):
+    def setUp(self):
+        super().setUp()
+        store_raids()
+
+    def test_other_raids_count_from_their_logs(self):
+        # an Other raid is closed at the cutoff, never finished: its players come from its log
+        night, _ = raid_nights.add_report("OtherLog0001", info=evening_log(TEAM_A, onyxia=False, hyjal_until=100))
+        night = raid_nights.tag(night["id"], "other", by="Mike")
+        raid_nights.close(night["id"])
+        players = raid_nights.counted_players([night["id"]])[night["id"]]
+        self.assertEqual(players[TEAM_A[0]], 2)
+        self.assertEqual(raid_nights.boss_counts(night, raid_nights.pieces_for([night["id"]])[night["id"]]), (2, 2))
+        guild = SimpleNamespace(members=[])
+        result = raid_attendance.statistics(guild, night_ids=[night["id"]], people="everyone")
+        self.assertEqual(result["nights"][0]["players"], len(TEAM_A))
+        # by kind only finished raids count, so it isn't in "other raids" there
+        self.assertEqual(raid_attendance.statistics(guild, kinds=("other",))["summary"]["raids"], 0)
+
+    def test_raid_size_from_the_raids_sizes(self):
+        raids.store_zones([{"id": HYJAL, "name": "Hyjal Summit", "encounters": [{"id": WINTERCHILL, "name": "W"},
+                                                                                {"id": ANETHERON, "name": "A"}],
+                            "difficulties": [{"id": 3, "name": "Normal", "sizes": [25, 10]}]}])
+        self.assertEqual(raids.size_for(HYJAL, 9), 10)
+        self.assertEqual(raids.size_for(HYJAL, 14), 25)
+        self.assertEqual(raids.size_for(HYJAL, 30), 25)  # more than the biggest: the biggest
+        self.assertIsNone(raids.size_for(999, 10))  # sizes unknown
+
+
 class StatisticsApiTests(ApiCase):
     async def test_statistics(self):
         resp = await self.client.post("/api/raids/reports", json={"link": "AAAAaaaa1111"}, headers=self.headers)
@@ -97,6 +128,8 @@ class StatisticsApiTests(ApiCase):
 
         listing = await (await self.client.get("/api/attendance/raids")).json()
         self.assertEqual([r["id"] for r in listing["raids"]], [night])
+        row = listing["raids"][0]
+        self.assertEqual((row["kind"], row["status"], row["players_in_kills"], row["logs"]), ("main", "processed", 1, 1))
         self.assertEqual(listing["min_attended"], 2)
 
         resp = await self.client.post("/api/attendance/statistics", json={"raids": "main"}, headers=self.headers)

@@ -317,7 +317,9 @@ def statistics(guild, *, kinds: Iterable[str] = KINDS, night_ids: Iterable[int] 
     min_attended = int(config.ATTENDANCE_MIN_ATTENDED or 0) if min_attended is None else int(min_attended)
     min_kills = max(1, int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1) if min_kills is None else int(min_kills))
     ids = [int(i) for i in night_ids]
-    nights = raid_nights.finished(kinds=() if ids else list(kinds), ids=ids, since=since, until=until)
+    # Picked raids count whatever their status (an Other raid is closed, not finished).
+    nights = raid_nights.finished(kinds=() if ids else list(kinds), ids=ids, since=since, until=until,
+                                  any_status=bool(ids))
     groups: Dict[tuple, List[dict]] = {}
     for night in nights:
         key = (night["raid_date"], night["kind"]) if per_evening else (night["raid_date"], night["kind"], night["id"])
@@ -325,7 +327,9 @@ def statistics(guild, *, kinds: Iterable[str] = KINDS, night_ids: Iterable[int] 
     evenings = [raid_nights.evening(group) for _, group in sorted(groups.items(), key=lambda g: g[0])]
     if last:
         evenings = evenings[-int(last):]
-    players_by = raid_nights.evening_players(evenings)
+    by_night = raid_nights.counted_players(i for e in evenings for i in e["night_ids"])
+    players_by = {e["id"]: raid_nights.merge_kill_counts([by_night.get(i) or {} for i in e["night_ids"]])
+                  for e in evenings}
     excused = evening_excusals(evenings) if count_excused else {}
     characters = roster.characters()
     result = compute(_people(guild, people, characters), characters, evenings, players_by, excused, exclusions(),

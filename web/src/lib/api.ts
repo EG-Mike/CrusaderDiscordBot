@@ -1070,14 +1070,26 @@ export interface AttendancePerson {
   characters: string[];
 }
 
-/** A finished raid night to pick on the Attendance statistics page. */
+/** A raid night (any tag or status) to pick on the Attendance statistics page. */
 export interface AttendanceRaid {
   id: number;
   raid_date: string;
   kind: RaidKind;
+  status: RaidStatus;
   label: string;
+  name: string | null;
+  zone_id: number | null;
   zone_name: string | null;
+  /** When its first log started. */
+  start: string | null;
+  /** The raid size played (10/20/25/40), from the raid's sizes on WarcraftLogs; null when unknown. */
+  size: number | null;
   players: number;
+  players_in_kills: number;
+  bosses_killed: number;
+  bosses_total: number;
+  logs: number;
+  loggers: string[];
 }
 
 export interface AttendanceRaids {
