@@ -57,6 +57,25 @@ class RosterTests(DatabaseTestCase):
         self.assertIsNone(roster.get("jaina-proud")["guild_slug"])
         self.assertEqual(roster.get("eggmike-thewhite")["guild_slug"], "encore")
 
+    def test_a_name_that_moved_to_another_character(self):
+        # Eggmike was deleted and made again: Blizzard gives the name a new character id
+        roster.store_roster([char(1, 15), char(2, 20, name="Jaina", surname="Proud")], "encore")
+        roster.store_profile(char(1, 16, guild_rank=None))  # a level event for the old one
+        roster.store_profile(char(3, 2, guild_rank=None))  # used to fail: UNIQUE constraint on the name
+        self.assertEqual(roster.get("eggmike-thewhite")["character_id"], 3)
+        self.assertEqual(len([c for c in roster.characters() if c["name"] == "Eggmike"]), 1)  # unlinked: dropped
+        self.assertEqual(roster.recent_events(), [])
+
+        # a linked one keeps its row and its link, under a released name, and isn't looked up any more
+        roster.link("jaina-proud", 12, by="Mike", as_moderator=True)
+        roster.store_roster([char(4, 5, name="Jaina", surname="Proud")], "encore")
+        self.assertEqual(roster.get("jaina-proud")["character_id"], 4)
+        self.assertIsNone(roster.get("jaina-proud")["discord_id"])  # the link doesn't move to the new one
+        old = next(c for c in roster.characters() if c["character_id"] == 2)
+        self.assertEqual((old["discord_id"], old["profile_found"], old["guild_slug"]), (12, 0, None))
+        self.assertTrue(roster.is_released(old))
+        self.assertNotIn(2, [c["character_id"] for c in roster.due_for_profile_check()])
+
     def test_linking(self):
         roster.store_roster([char(1, 15), char(2, 12, name="Jaina", surname="Proud")], "encore")
         c = roster.link("eggmike-thewhite", 111, by="Mike", as_moderator=False)

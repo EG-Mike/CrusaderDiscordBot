@@ -149,6 +149,39 @@ def professions(c: dict, *, primary_only: bool = False) -> List[dict]:
 
 # --- storing what Blizzard says -------------------------------------------------------------------
 
+RELEASED_MARK = "~"  # in the slug of a character whose name went to another character (never in Blizzard's slugs)
+
+
+def is_released(c: dict) -> bool:
+    """A character whose name Blizzard now gives to another character (it
+    was deleted or renamed): kept only for its link, never looked up."""
+    return RELEASED_MARK in (c.get("slug") or "")
+
+
+def _release_name(conn, game: str, region: str, slug_: str, character_id: int):
+    """Blizzard gives `slug_` to `character_id` now; another row still
+    holding it belongs to a character that was deleted or renamed. An
+    unlinked one is dropped; a linked one keeps its row (and its link,
+    which doesn't move to the new character: someone else may have taken
+    the name) under a released slug, marked as not found."""
+    old = conn.execute("SELECT character_id, discord_id FROM roster_characters WHERE game = ? AND region = ? "
+                       "AND slug = ? AND character_id != ?", (game, region, slug_, character_id)).fetchone()
+    if old is None:
+        return
+    if old["discord_id"]:
+        conn.execute("UPDATE roster_characters SET slug = ?, profile_found = 0, guild_slug = NULL, guild_rank = NULL, "
+                     "updated_at = ? WHERE game = ? AND region = ? AND character_id = ?",
+                     (f"{slug_}{RELEASED_MARK}{old['character_id']}", timestamp(), game, region, old["character_id"]))
+        log.info("The name %s moved to another character; the old one (linked to %s) is kept as not found",
+                 slug_, old["discord_id"])
+    else:
+        conn.execute("DELETE FROM roster_events WHERE game = ? AND region = ? AND character_id = ?",
+                     (game, region, old["character_id"]))
+        conn.execute("DELETE FROM roster_characters WHERE game = ? AND region = ? AND character_id = ?",
+                     (game, region, old["character_id"]))
+        log.info("The name %s moved to another character; the old, unlinked one was removed", slug_)
+
+
 def _store(found: dict, *, source: str) -> Optional[dict]:
     """Inserts or updates one character from Blizzard (wow_api.parse_character).
     Returns the level event it caused, if any."""
@@ -158,6 +191,7 @@ def _store(found: dict, *, source: str) -> Optional[dict]:
     stamp = timestamp()
     seen_column = "roster_seen_at" if source == "roster" else "profile_checked_at"
     with db.transaction() as conn:
+        _release_name(conn, game, region, found["slug"], found["character_id"])
         row = conn.execute("SELECT * FROM roster_characters WHERE game = ? AND region = ? AND character_id = ?",
                            (game, region, found["character_id"])).fetchone()
         if row is None:
@@ -263,7 +297,7 @@ def due_for_profile_check(now: Optional[datetime] = None) -> List[dict]:
     idle_before = (now - timedelta(hours=IDLE_CHECK_HOURS)).strftime(TIME_FORMAT)
     due = []
     for c in characters():
-        if (c["level"] or 0) < PROFILE_MIN_LEVEL and not c["discord_id"]:
+        if is_released(c) or ((c["level"] or 0) < PROFILE_MIN_LEVEL and not c["discord_id"]):
             continue
         active = c["last_login"] is None or c["last_login"] >= active_since
         if active or not c["profile_checked_at"] or c["profile_checked_at"] <= idle_before:
@@ -305,7 +339,12 @@ async def refresh_profiles(bot, rows: Optional[List[dict]] = None) -> dict:
             if found is None:
                 await asyncio.to_thread(_profile_missing, c["slug"])
                 return
-            event = await asyncio.to_thread(store_profile, found)
+            try:
+                event = await asyncio.to_thread(store_profile, found)
+            except Exception:  # one character's data mustn't stop the others' checks
+                failed += 1
+                log.exception("Couldn't store the profile of %s", c["slug"])
+                return
             if event:
                 events.append(event)
             # Professions change only in game, so they're read again only after a logout.
