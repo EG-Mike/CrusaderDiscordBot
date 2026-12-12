@@ -1,28 +1,25 @@
 // Attendance statistics (webapi/raids_api.py, raid_attendance.statistics):
-// attendance worked out again over the raids picked here: main raids, alt
-// raids, both, or raids chosen from a list, the last few or between two
-// dates, with the threshold and options set here. Same rules as the
-// Attendance page (one evening counts once, boss kills, excusals); nothing
-// is stored and no WarcraftLogs requests are made.
+// the guild's Regular promotions at a glance, then attendance worked out on
+// the fly over the raids picked in a table of every raid night (any tag:
+// main, alt, other, untagged), filtered by tag, raid and dates, with the
+// threshold and options set here. Same rules as the Attendance page (one
+// evening counts once, boss kills, excusals); nothing is stored and no
+// WarcraftLogs requests are made.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, BarChart3, Check, Download, Minus, RotateCcw, Search, TriangleAlert } from "lucide-react";
-import { ApiError, api, type AttendanceCategory, type AttendanceRaids, type AttendanceState, type AttendanceStatistics, type RaidKind } from "../lib/api";
+import { PromotionWidget } from "../components/PromotionWidget";
+import { ApiError, api, type AttendanceCategory, type AttendanceRaid, type AttendanceRaids, type AttendanceState, type AttendanceStatistics, type RaidKind, type RaidStatus } from "../lib/api";
 import { useLive } from "../lib/live";
 import { Avatar } from "../components/Audit";
 import { Badge, Button, EmptyState, SectionHeader, Segmented, Skeleton, StatTile, Toggle, cx } from "../components/ui";
 
-type Raids = "main" | "alt" | "both" | "picked";
 type People = "tracked" | "everyone";
 type Sort = "attendance" | "name" | "streak";
 type Member = AttendanceStatistics["members"][number];
 type Night = AttendanceStatistics["nights"][number];
 
 interface Query {
-  raids: Raids;
-  last: string;
-  since: string;
-  until: string;
   night_ids: number[];
   min_attended: string;
   min_kills: string;
@@ -32,6 +29,7 @@ interface Query {
 }
 
 const KIND_LABEL: Record<RaidKind, string> = { untagged: "Untagged", main: "Main", alt: "Alt", other: "Other" };
+const STATUS_LABEL: Record<RaidStatus, string> = { open: "Running", processed: "Finished", closed: "Closed" };
 const KIND_TONE: Record<RaidKind, "gold" | "info" | "neutral" | "warn"> = { untagged: "warn", main: "gold", alt: "info", other: "neutral" };
 const CATEGORY: Record<AttendanceCategory, { label: string; tone: "ok" | "crimson" | "gold" | "warn" | "neutral" }> = {
   promote: { label: "Can become Regular", tone: "ok" },
@@ -149,6 +147,165 @@ function csv(data: AttendanceStatistics): string {
   return [head, ...lines].map((row) => row.map(quote).join(",")).join("\n");
 }
 
+interface Filter {
+  kind: "all" | RaidKind;
+  zone: string;
+  since: string;
+  until: string;
+}
+
+function matches(r: AttendanceRaid, f: Filter) {
+  return (f.kind === "all" || r.kind === f.kind) && (!f.zone || String(r.zone_id) === f.zone)
+    && (!f.since || r.raid_date >= f.since) && (!f.until || r.raid_date <= f.until);
+}
+
+/** The main nights of the last `window` dates with a finished main raid: the rule's raids. */
+function ruleRaids(raids: AttendanceRaid[], window: number): number[] {
+  const mains = raids.filter((r) => r.kind === "main" && r.status === "processed");
+  const dates = [...new Set(mains.map((r) => r.raid_date))].sort().reverse().slice(0, window || undefined);
+  return mains.filter((r) => dates.includes(r.raid_date)).map((r) => r.id);
+}
+
+function startTime(iso: string | null) {
+  return iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null;
+}
+
+/** Every raid night, filtered, with a tick box each: the raids to count. */
+function RaidTable({ raids, picked, onChange, window }: { raids: AttendanceRaid[]; picked: number[]; onChange: (ids: number[]) => void; window: number }) {
+  const [filter, setFilter] = useState<Filter>({ kind: "all", zone: "", since: "", until: "" });
+  const zones = useMemo(() => {
+    const found = new Map<string, string>();
+    for (const r of raids) if (r.zone_id) found.set(String(r.zone_id), r.zone_name ?? `Raid ${r.zone_id}`);
+    return [...found].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [raids]);
+  const shown = useMemo(() => raids.filter((r) => matches(r, filter)), [raids, filter]);
+  const chosen = useMemo(() => new Set(picked), [picked]);
+  const allShown = shown.length > 0 && shown.every((r) => chosen.has(r.id));
+  const counts = useMemo(() => {
+    const c: Partial<Record<RaidKind, number>> = {};
+    for (const r of raids) c[r.kind] = (c[r.kind] ?? 0) + 1;
+    return c;
+  }, [raids]);
+  const set = (change: Partial<Filter>) => setFilter((f) => ({ ...f, ...change }));
+  const toggle = (id: number) => onChange(chosen.has(id) ? picked.filter((i) => i !== id) : [...picked, id]);
+  const toggleShown = () =>
+    onChange(allShown ? picked.filter((i) => !shown.some((r) => r.id === i)) : [...new Set([...picked, ...shown.map((r) => r.id)])]);
+
+  return (
+    <section className="card">
+      <header className="space-y-2.5 border-b border-line px-4 py-3 md:px-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="label">Raids</span>
+          <span className="text-2xs text-faint">
+            {picked.length} of {raids.length} picked
+          </span>
+          <div className="ml-auto flex flex-wrap gap-1.5">
+            <Button size="sm" onClick={() => onChange(ruleRaids(raids, window))} title="The main raids the Regular rule counts">
+              Last {window} main raids
+            </Button>
+            <Button size="sm" onClick={() => onChange(shown.map((r) => r.id))} disabled={shown.length === 0}>
+              Only the shown ones
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onChange([])} disabled={picked.length === 0}>
+              Clear
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Segmented
+            label="Tag"
+            value={filter.kind}
+            options={[["all", `All ${raids.length}`], ["main", `Main ${counts.main ?? 0}`], ["alt", `Alt ${counts.alt ?? 0}`],
+              ["other", `Other ${counts.other ?? 0}`], ["untagged", `Untagged ${counts.untagged ?? 0}`]] as const}
+            onChange={(kind) => set({ kind })}
+          />
+          <select className="input h-8 max-w-[14rem] py-0 text-xs" value={filter.zone} onChange={(e) => set({ zone: e.target.value })} aria-label="Raid">
+            <option value="">Every raid</option>
+            {zones.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            From
+            <input type="date" className="input h-8 text-xs" value={filter.since} onChange={(e) => set({ since: e.target.value })} />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted">
+            to
+            <input type="date" className="input h-8 text-xs" value={filter.until} onChange={(e) => set({ until: e.target.value })} />
+          </label>
+        </div>
+      </header>
+      {raids.length === 0 ? (
+        <p className="px-4 py-6 text-center text-faint md:px-5">No raid nights yet.</p>
+      ) : (
+        <div className="max-h-[26rem] overflow-auto">
+          <table className="w-full min-w-[44rem] text-sm">
+            <thead className="sticky top-0 z-10 bg-surface">
+              <tr className="border-b border-line text-2xs text-faint">
+                <th className="w-10 px-4 py-2 text-left md:px-5">
+                  <input type="checkbox" className="h-4 w-4 accent-gold" checked={allShown} onChange={toggleShown} aria-label="Pick every raid shown" disabled={shown.length === 0} />
+                </th>
+                <th className="px-2 py-2 text-left font-medium">Date</th>
+                <th className="px-2 py-2 text-left font-medium">Tag</th>
+                <th className="px-2 py-2 text-left font-medium">Raid</th>
+                <th className="px-2 py-2 text-right font-medium" title="The raid size played, from the raid's sizes on WarcraftLogs">Size</th>
+                <th className="px-2 py-2 text-right font-medium" title="Players in at least one boss kill">Players</th>
+                <th className="px-2 py-2 text-right font-medium">Bosses</th>
+                <th className="px-2 py-2 text-left font-medium">Logs</th>
+                <th className="px-4 py-2 text-left font-medium md:px-5">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {shown.map((r) => (
+                <tr key={r.id} className={cx("cursor-pointer hover:bg-raised/30", chosen.has(r.id) && "bg-gold/5")} onClick={() => toggle(r.id)}>
+                  <td className="px-4 py-1.5 md:px-5" onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" className="h-4 w-4 accent-gold" checked={chosen.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Count ${r.label}`} />
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5">
+                    <span className="font-medium">{new Date(`${r.raid_date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>
+                    {startTime(r.start) && <span className="ml-1.5 text-2xs text-faint">{startTime(r.start)}</span>}
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <Badge tone={KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</Badge>
+                  </td>
+                  <td className="max-w-[14rem] px-2 py-1.5">
+                    <Link to={`/raids/${r.id}`} className="block truncate hover:text-gold" onClick={(e) => e.stopPropagation()} title={r.label}>
+                      {r.zone_name ?? "Unknown raid"}
+                    </Link>
+                    {r.name && <div className="truncate text-2xs text-faint">{r.name}</div>}
+                  </td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{r.size ?? <span className="text-faint">—</span>}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums" title={`${r.players} in the logs' boss fights`}>{r.players_in_kills}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">
+                    {r.bosses_total ? (
+                      <span className={r.bosses_killed >= r.bosses_total ? "text-ok" : ""}>
+                        {r.bosses_killed}/{r.bosses_total}
+                      </span>
+                    ) : (
+                      <span className="text-faint">—</span>
+                    )}
+                  </td>
+                  <td className="max-w-[10rem] truncate px-2 py-1.5 text-xs text-muted" title={r.loggers.join(", ")}>
+                    {r.logs} · {r.loggers.join(", ") || "unknown"}
+                  </td>
+                  <td className="px-4 py-1.5 text-xs text-muted md:px-5">{STATUS_LABEL[r.status]}</td>
+                </tr>
+              ))}
+              {shown.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-6 text-center text-faint md:px-5">No raid matches these filters.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function AttendanceStatisticsPage() {
   const [raids, setRaids] = useState<AttendanceRaids | null>(null);
   const [query, setQuery] = useState<Query | null>(null);
@@ -156,18 +313,13 @@ export default function AttendanceStatisticsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [pickKind, setPickKind] = useState<"all" | RaidKind>("all");
   const [sort, setSort] = useState<Sort>("attendance");
   const [search, setSearch] = useState("");
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
 
   const defaults = (r: AttendanceRaids): Query => ({
-    raids: "main",
-    last: r.window ? String(r.window) : "",
-    since: "",
-    until: "",
-    night_ids: [],
+    night_ids: ruleRaids(r.raids, r.window),
     min_attended: String(r.min_attended),
     min_kills: String(r.min_kills),
     per_evening: true,
@@ -190,9 +342,9 @@ export default function AttendanceStatisticsPage() {
   // Work it out again shortly after each change; only the newest answer counts.
   useEffect(() => {
     if (!query) return;
-    if (query.raids === "picked" && query.night_ids.length === 0) {
+    if (query.night_ids.length === 0) {
       setData(null);
-      setError("Tick the raids to count in the list.");
+      setError("Tick the raids to count in the list above, or pick them with the buttons.");
       return;
     }
     const mine = ++seq.current;
@@ -201,10 +353,9 @@ export default function AttendanceStatisticsPage() {
       api
         .post<AttendanceStatistics>("/api/attendance/statistics", {
           ...query,
-          last: query.last || null,
+          raids: "picked",
           min_attended: query.min_attended || null,
           min_kills: query.min_kills || null,
-          night_ids: query.raids === "picked" ? query.night_ids : undefined,
         })
         .then((r) => {
           if (mine !== seq.current) return;
@@ -218,18 +369,6 @@ export default function AttendanceStatisticsPage() {
   }, [query, tick]);
 
   const set = (change: Partial<Query>) => setQuery((q) => (q ? { ...q, ...change } : q));
-  const pickRaids = (raidsMode: Raids) => {
-    // Picking starts from the raids counted now.
-    if (raidsMode === "picked" && query && query.raids !== "picked" && query.night_ids.length === 0 && data) {
-      set({ raids: raidsMode, night_ids: data.nights.flatMap((n) => n.night_ids) });
-    } else {
-      set({ raids: raidsMode });
-    }
-  };
-  const toggleNight = (id: number) =>
-    setQuery((q) => q && { ...q, night_ids: q.night_ids.includes(id) ? q.night_ids.filter((n) => n !== id) : [...q.night_ids, id] });
-
-  const shownRaids = useMemo(() => (raids?.raids ?? []).filter((r) => pickKind === "all" || r.kind === pickKind), [raids, pickKind]);
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
     const found = (data?.members ?? []).filter(
@@ -261,11 +400,11 @@ export default function AttendanceStatisticsPage() {
       <SectionHeader
         eyebrow="Members"
         title="Attendance statistics"
-        description="Work attendance out again over the raids you pick: main raids, alt raids, both, or raids from the list. The same rules as the Attendance page; nothing here changes it."
+        description="Who can become Regular by the guild's rule, and attendance worked out on the fly over any raids you tick: main, alt, other, one raid, or a range of dates. The same rules as the Attendance page; nothing here changes it."
         actions={
           <>
             {raids && (
-              <Button icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setQuery(defaults(raids))}>
+              <Button icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setQuery(defaults(raids))} title="The last main raids and the threshold of the Regular rule">
                 Back to the rules
               </Button>
             )}
@@ -284,84 +423,28 @@ export default function AttendanceStatisticsPage() {
         <Skeleton className="h-96" />
       ) : (
         <div className="space-y-5">
-          <section className="card">
-            <div className="space-y-3 px-4 py-3.5 md:px-5">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <Segmented
-                  label="Raids to count"
-                  value={query.raids}
-                  options={[["main", "Main raids"], ["alt", "Alt raids"], ["both", "Main + alt"], ["picked", "Pick raids"]] as const}
-                  onChange={pickRaids}
-                />
-                {query.raids !== "picked" && (
-                  <>
-                    <NumberField label="Last" value={query.last} onChange={(v) => set({ last: v })} placeholder="all" min={1} />
-                    <label className="flex items-center gap-2 text-xs text-muted">
-                      From
-                      <input type="date" className="input h-8 text-xs" value={query.since} onChange={(e) => set({ since: e.target.value })} />
-                    </label>
-                    <label className="flex items-center gap-2 text-xs text-muted">
-                      to
-                      <input type="date" className="input h-8 text-xs" value={query.until} onChange={(e) => set({ until: e.target.value })} />
-                    </label>
-                  </>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-                <NumberField label="Needed" value={query.min_attended} onChange={(v) => set({ min_attended: v })} />
-                <NumberField label="Boss kills to count" value={query.min_kills} onChange={(v) => set({ min_kills: v })} min={1} max={50} />
-                <label className="inline-flex items-center gap-2" title="Raids of the same kind on one evening (Onyxia, then two Hyjal groups) count as one raid.">
-                  <Toggle checked={query.per_evening} onChange={(v) => set({ per_evening: v })} label="One evening counts once" />
-                  One evening counts once
-                </label>
-                <label className="inline-flex items-center gap-2">
-                  <Toggle checked={query.count_excused} onChange={(v) => set({ count_excused: v })} label="Excusals count as attended" />
-                  Excusals count as attended
-                </label>
-                <Segmented
-                  label="Who"
-                  value={query.people}
-                  options={[["tracked", "Fresh and Regular"], ["everyone", "Everyone with a character"]] as const}
-                  onChange={(v) => set({ people: v })}
-                />
-              </div>
-            </div>
+          <PromotionWidget />
 
-            {query.raids === "picked" && (
-              <div className="border-t border-line">
-                <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 md:px-5">
-                  <Segmented
-                    label="Raids in the list"
-                    value={pickKind}
-                    options={[["all", "All"], ["main", "Main"], ["alt", "Alt"], ["other", "Other"]] as const}
-                    onChange={setPickKind}
-                  />
-                  <span className="text-2xs text-faint">{query.night_ids.length} picked</span>
-                  <Button size="sm" className="ml-auto" onClick={() => set({ night_ids: [...new Set([...query.night_ids, ...shownRaids.map((r) => r.id)])] })}>
-                    Pick all shown
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => set({ night_ids: [] })}>
-                    Clear
-                  </Button>
-                </div>
-                {raids.raids.length === 0 ? (
-                  <p className="px-4 pb-3 text-faint md:px-5">No finished raids yet.</p>
-                ) : (
-                  <ul className="max-h-72 divide-y divide-line overflow-y-auto border-t border-line">
-                    {shownRaids.map((r) => (
-                      <li key={r.id}>
-                        <label className="flex cursor-pointer items-center gap-3 px-4 py-1.5 hover:bg-raised/30 md:px-5">
-                          <input type="checkbox" className="h-4 w-4 accent-gold" checked={query.night_ids.includes(r.id)} onChange={() => toggleNight(r.id)} />
-                          <span className="min-w-0 flex-1 truncate">{r.label}</span>
-                          <Badge tone={KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</Badge>
-                          <span className="w-20 text-right text-2xs tabular-nums text-faint">{r.players} players</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
+          <RaidTable raids={raids.raids} picked={query.night_ids} onChange={(night_ids) => set({ night_ids })} window={raids.window} />
+
+          <section className="card flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 text-xs md:px-5">
+            <span className="label">Counting</span>
+            <NumberField label="Needed" value={query.min_attended} onChange={(v) => set({ min_attended: v })} />
+            <NumberField label="Boss kills to count" value={query.min_kills} onChange={(v) => set({ min_kills: v })} min={1} max={50} />
+            <label className="inline-flex items-center gap-2" title="Raids of the same tag on one evening (Onyxia, then two Hyjal groups) count as one raid.">
+              <Toggle checked={query.per_evening} onChange={(v) => set({ per_evening: v })} label="One evening counts once" />
+              One evening counts once
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <Toggle checked={query.count_excused} onChange={(v) => set({ count_excused: v })} label="Excusals count as attended" />
+              Excusals count as attended
+            </label>
+            <Segmented
+              label="Who"
+              value={query.people}
+              options={[["tracked", "Fresh and Regular"], ["everyone", "Everyone with a character"]] as const}
+              onChange={(v) => set({ people: v })}
+            />
           </section>
 
           {error ? (

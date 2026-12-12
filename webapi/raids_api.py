@@ -21,7 +21,7 @@ attendance (raid_attendance.py, cogs/attendance.py).
   POST   /api/attendance/exclusions          {"member_id", "reason"?}: leave out for a while
   DELETE /api/attendance/exclusions/{member_id}   take back (missed main raids are excused)
   POST   /api/attendance/post                update the attendance messages in Discord now
-  GET    /api/attendance/raids               finished raid nights to pick for the statistics
+  GET    /api/attendance/raids               every raid night (all tags) to pick for the statistics
   POST   /api/attendance/statistics          {"raids": "main"|"alt"|"both"|"picked", "night_ids"?, "last"?,
                                              "since"?, "until"?, "per_evening"?, "count_excused"?,
                                              "people": "tracked"|"everyone", "min_attended"?, "min_kills"?}:
@@ -435,22 +435,48 @@ async def remove_exclusion(request):
 
 # --- attendance statistics ------------------------------------------------------------------
 
-STATISTICS_NIGHTS = 200  # raids one request can pick
+STATISTICS_NIGHTS = 500  # raids one request can pick
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+RAID_LIST_LIMIT = 500
+
+
+def _raid_rows() -> List[dict]:
+    """Every raid night (all tags and statuses), newest first, for the
+    statistics page's table: no WarcraftLogs requests."""
+    nights = raid_nights.recent(RAID_LIST_LIMIT)
+    ids = [n["id"] for n in nights]
+    players_by = raid_nights.counted_players(ids)
+    pieces_by = raid_nights.pieces_for(ids)
+    rows = []
+    for n in nights:
+        players = players_by.get(n["id"]) or {}
+        in_kills = sum(1 for k in players.values() if k > 0)
+        killed, total = raid_nights.boss_counts(n, pieces_by.get(n["id"]) or [])
+        start = raid_nights.first_start(n)
+        rows.append({
+            "id": n["id"], "raid_date": n["raid_date"], "kind": n["kind"], "status": n["status"],
+            "label": raid_nights.label(n), "name": n.get("name"), "zone_id": n.get("zone_id"),
+            "zone_name": n.get("zone_name"),
+            "start": start.isoformat() if start else None,
+            "size": raids.size_for(n["zone_id"], in_kills or len(players)) if n.get("zone_id") else None,
+            "players": len(players), "players_in_kills": in_kills,
+            "bosses_killed": killed, "bosses_total": total,
+            "logs": len(n["reports"]),
+            "loggers": sorted({r["owner"] for r in n["reports"] if r.get("owner")}),
+        })
+    return rows
+
+
 async def attendance_raids(request):
-    """Finished raid nights to pick for the statistics, newest first."""
+    """Every raid night to pick for the statistics, newest first, plus the
+    attendance rules to start from."""
     denied, _ = _attendance(request)
     if denied:
         return denied
-    nights = await asyncio.to_thread(raid_nights.finished)
-    counts = await asyncio.to_thread(raid_nights.players_for, [n["id"] for n in nights])
-    return json_response({"raids": [
-        {"id": n["id"], "raid_date": n["raid_date"], "kind": n["kind"], "label": raid_nights.label(n),
-         "zone_name": n["zone_name"], "players": len(counts.get(n["id"]) or {})}
-        for n in reversed(nights)],
-        # the attendance rules, to start from
+    return json_response({
+        "raids": await asyncio.to_thread(_raid_rows),
         "window": int(config.ATTENDANCE_WINDOW or 0),
         "min_attended": int(config.ATTENDANCE_MIN_ATTENDED or 0),
         "min_kills": int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1)})

@@ -242,10 +242,16 @@ version or raid tier is a configuration change.
   finished meanwhile), and characters in the raids linked to nobody.
   `cogs/attendance.py` keeps the attendance channel's messages; the
   dashboard's Raid nights and Attendance pages are `webapi/raids_api.py`.
-  `raid_attendance.statistics`: the same counting over chosen finished
-  raids (`raid_nights.finished`: kinds or picked ids, dates, the last N
-  evenings), threshold and options from the Attendance statistics page
-  (`/api/attendance/statistics`, read-only; CSV export in the browser).
+  `raid_attendance.statistics`: the same counting over chosen raids
+  (`raid_nights.finished`: picked ids of any status, or finished nights
+  by kind, dates, the last N evenings; players by
+  `raid_nights.counted_players`: stored when finished, else from the
+  nights' pieces), threshold and options from the Attendance statistics
+  page (`/api/attendance/statistics`, read-only; CSV export in the
+  browser). Its raid table (`/api/attendance/raids`) lists every night
+  with size (`raids.size_for`: the zone's sizes on WarcraftLogs) and
+  bosses (`raid_nights.boss_counts`). `web/src/components/PromotionWidget.tsx`
+  shows the rule's promote/demote candidates there and on the Overview.
 - `card_stats.py`: statistics on the application card, `/lookup` and the
   application pages, e.g. raid boss kills, from the character's
   achievement statistics (read by `gear.fetch`, stored as

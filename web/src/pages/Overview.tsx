@@ -19,6 +19,7 @@ import { formatDuration, useLive } from "../lib/live";
 import { can } from "../lib/access";
 import { fullDateTime, timeAgo, useNow } from "../lib/time";
 import { Badge, EmptyState, Skeleton, StatTile, cx } from "../components/ui";
+import { PromotionWidget } from "../components/PromotionWidget";
 import { RestartButton } from "../components/Restart";
 import { Avatar, KindBadge, Where } from "../components/Audit";
 
@@ -246,6 +247,8 @@ export default function Overview({ me }: { me: Me }) {
           icon={<ToggleRight className="h-3 w-3" />}
         />
       </div>
+
+      {isModerator && <PromotionWidget className="mb-5" />}
 
       {isModerator && (
       <div className="grid gap-5 lg:grid-cols-5">

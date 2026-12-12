@@ -820,16 +820,24 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    aren't linked to anyone). Who is who comes from the guild roster's links
    (`/character`): every linked character counts, alts included; members
    without one are matched by nickname and marked ⚠️.
-9. **Attendance statistics** (dashboard, Attendance, Statistics): work
-   attendance out again over other raids without changing anything: main
-   raids, alt raids, both, or raids ticked in a list of finished raid
-   nights; the last few of them or those between two dates. The threshold
-   ("Needed"), the boss kills a raid needs to count, whether one evening
-   counts once, whether excusals count, and who is shown (Fresh and
-   Regular, or everyone with a linked character) can be changed there.
-   It shows totals, the members attending each raid, and per member the
-   raids attended, their share, streak and last raid; "Export CSV"
-   downloads it all. No WarcraftLogs requests: only finished raids count.
+9. **Attendance statistics** (dashboard, Attendance, Statistics). At the
+   top, "Regular promotions": who can become Regular and who is below the
+   threshold by your rule (3 of the last 5 main raids), also on the
+   Overview page. Below it, a table of every raid night, whatever its tag
+   (main, alt, other, untagged) or status: date and start, tag, raid,
+   size (10/20/25/40, from the raid's sizes on WarcraftLogs and the
+   players in the boss kills), players, bosses killed, logs and who logged
+   them. Tick the raids to count, or filter by tag, raid or dates and pick
+   "Only the shown ones" (or "Last 5 main raids" for the rule's raids);
+   attendance is worked out again at once. The threshold ("Needed"), the
+   boss kills a raid needs to count, whether one evening counts once,
+   whether excusals count, and who is shown (Fresh and Regular, or
+   everyone with a linked character) can be changed there. It shows
+   totals, the members attending each raid, and per member the raids
+   attended, their share, streak and last raid; "Export CSV" downloads it
+   all. Nothing there changes the attendance itself, and it makes no
+   WarcraftLogs requests: raids that were never finished (Other raids,
+   for example) count with the players in their logs.
 
 WarcraftLogs points: reading a log's fights costs about 3 points; finishing
 a night reads each of its logs once (logs just read by the check aren't

@@ -193,6 +193,18 @@ def night_pieces(night_id: int) -> List[dict]:
     return [_piece_row(r) for r in rows]
 
 
+def pieces_for(night_ids: Iterable[int]) -> Dict[int, List[dict]]:
+    """{night id: its pieces} for many nights in one query."""
+    found: Dict[int, List[dict]] = {int(i): [] for i in night_ids}
+    if not found:
+        return found
+    marks = ",".join("?" * len(found))
+    for r in db.query(f"SELECT * FROM raid_night_pieces WHERE site = ? AND night_id IN ({marks}) ORDER BY start_ms",
+                      [_site(), *found]):
+        found[r["night_id"]].append(_piece_row(r))
+    return found
+
+
 def _piece_row(row) -> dict:
     piece = dict(row)
     piece["players"] = json.loads(piece["players"] or "[]")
@@ -282,10 +294,12 @@ FINISHED_LIMIT = 500  # finished nights read at most for statistics
 
 
 def finished(*, kinds: Iterable[str] = (), ids: Iterable[int] = (), since: Optional[str] = None,
-             until: Optional[str] = None) -> List[dict]:
+             until: Optional[str] = None, any_status: bool = False) -> List[dict]:
     """Finished (processed) nights, oldest first: of these kinds, or these
-    ids, between these raid dates (YYYY-MM-DD, both included)."""
-    sql = "SELECT * FROM raid_nights WHERE site = ? AND status = 'processed'"
+    ids, between these raid dates (YYYY-MM-DD, both included). With
+    `any_status`, open and closed nights too (their players come from
+    their logs: counted_players)."""
+    sql = "SELECT * FROM raid_nights WHERE site = ?" + ("" if any_status else " AND status = 'processed'")
     params: list = [_site()]
     kinds, ids = list(kinds), [int(i) for i in ids]
     if kinds:
@@ -332,6 +346,32 @@ def evening_players(evenings: List[dict]) -> Dict[int, Dict[str, int]]:
     by_night = players_for(ids)
     return {e["id"]: merge_kill_counts([by_night.get(i) or {} for i in e.get("night_ids") or [e["id"]]])
             for e in evenings}
+
+
+def counted_players(night_ids: Iterable[int]) -> Dict[int, Dict[str, int]]:
+    """{night id: {name: boss kills}} for any night: the players stored
+    when it was finished, else (open, closed, other nights) everyone in
+    its parts of logs with their kills. No WarcraftLogs requests."""
+    ids = [int(i) for i in night_ids]
+    stored = players_for(ids)
+    missing = [i for i in ids if not stored.get(i)]
+    for night_id, pieces in pieces_for(missing).items():
+        found: Dict[str, int] = {}
+        for piece in pieces:
+            for name in piece["players"]:
+                found[name] = max(found.get(name, 0), int(piece["kills"].get(name, 0)))
+        stored[night_id] = found
+    return stored
+
+
+def boss_counts(night: dict, pieces: List[dict]) -> Tuple[int, int]:
+    """(bosses killed, bosses in the raid) of a night from its pieces."""
+    killed = set()
+    for piece in pieces:
+        killed |= {int(e) for e, counts in piece["bosses"].items() if int(counts.get("kills") or 0)}
+    zone = raids.zone(night.get("zone_id")) if night.get("zone_id") else None
+    listed = {e["id"] for e in (zone or {}).get("encounters") or []}
+    return len(killed), len(listed | killed)
 
 
 def players(night_id: int) -> Dict[str, int]:
