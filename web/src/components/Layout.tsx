@@ -9,6 +9,9 @@ import { formatDuration, useLive } from "../lib/live";
 import { CommandPalette, PaletteTrigger, useCommandPalette } from "./CommandPalette";
 import { Badge, cx } from "./ui";
 
+// Pages whose path starts another page's path are highlighted only on their own path.
+const NAV_PATHS = NAV.flatMap((g) => g.items.map((i) => i.to));
+
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { status } = useLive();
   const me = useMe();
@@ -34,7 +37,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === "/"}
+                end={item.to === "/" || NAV_PATHS.some((p) => p !== item.to && p.startsWith(`${item.to}/`))}
                 onClick={onNavigate}
                 className={({ isActive }) =>
                   cx(
@@ -149,9 +152,10 @@ function UserMenu({ me }: { me: Me }) {
 function Breadcrumb() {
   const { pathname } = useLocation();
   const { status } = useLive();
-  const item = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group }))).find((i) =>
-    i.to === "/" ? pathname === "/" : pathname.startsWith(i.to),
-  );
+  // The longest matching page: /attendance/statistics, not /attendance.
+  const item = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })))
+    .filter((i) => (i.to === "/" ? pathname === "/" : pathname.startsWith(i.to)))
+    .sort((a, b) => b.to.length - a.to.length)[0];
   return (
     <div className="mb-5 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-label">
       <Link to="/" className="text-faint transition hover:text-muted">

@@ -5,7 +5,7 @@
 // missed. Computed from stored raid nights: no WarcraftLogs requests.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CalendarCheck, Check, Minus, Pause, Play, Send, ShieldCheck, TriangleAlert } from "lucide-react";
+import { BarChart3, CalendarCheck, Check, Minus, Pause, Play, Send, ShieldCheck, TriangleAlert } from "lucide-react";
 import { ApiError, api, type AttendanceCategory, type AttendanceOverview, type AttendanceState } from "../lib/api";
 import { useLive } from "../lib/live";
 import { Avatar } from "../components/Audit";
@@ -127,6 +127,9 @@ export default function AttendancePage() {
         actions={
           data && (
             <>
+              <Link to="/attendance/statistics" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-raised/60 px-3.5 text-[13px] font-medium transition hover:border-faint hover:bg-raised">
+                <BarChart3 className="h-4 w-4" /> Statistics
+              </Link>
               <SettingsLink to="/settings?group=attendance#ATTENDANCE_WINDOW" className="text-xs text-gold hover:underline">
                 Rules
               </SettingsLink>

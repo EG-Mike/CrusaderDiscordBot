@@ -278,6 +278,33 @@ def main_window(size: int) -> List[dict]:
     return [evening(group) for _, group in sorted(evenings.items())]
 
 
+FINISHED_LIMIT = 500  # finished nights read at most for statistics
+
+
+def finished(*, kinds: Iterable[str] = (), ids: Iterable[int] = (), since: Optional[str] = None,
+             until: Optional[str] = None) -> List[dict]:
+    """Finished (processed) nights, oldest first: of these kinds, or these
+    ids, between these raid dates (YYYY-MM-DD, both included)."""
+    sql = "SELECT * FROM raid_nights WHERE site = ? AND status = 'processed'"
+    params: list = [_site()]
+    kinds, ids = list(kinds), [int(i) for i in ids]
+    if kinds:
+        sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+        params += kinds
+    if ids:
+        sql += f" AND id IN ({','.join('?' * len(ids))})"
+        params += ids
+    if since:
+        sql += " AND raid_date >= ?"
+        params.append(since)
+    if until:
+        sql += " AND raid_date <= ?"
+        params.append(until)
+    sql += " ORDER BY raid_date DESC, id DESC LIMIT ?"
+    params.append(FINISHED_LIMIT)
+    return [_with_reports(r) for r in reversed(db.query(sql, params))]
+
+
 def main_nights_on(raid_date: str) -> List[int]:
     """Ids of the main nights of one date."""
     return [r["id"] for r in db.query("SELECT id FROM raid_nights WHERE site = ? AND kind = 'main' AND raid_date = ? "

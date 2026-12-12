@@ -263,3 +263,108 @@ def overview(guild) -> dict:
     result["min_attended"] = int(config.ATTENDANCE_MIN_ATTENDED or 0)
     result["min_kills"] = int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1)
     return result
+
+
+# --- statistics (the Attendance statistics page) ---------------------------------------
+
+KINDS = ("main", "alt")
+PEOPLE = ("tracked", "everyone")
+LAST_LIMIT = 100
+
+
+def _any_member(member) -> Optional[dict]:
+    """A Discord member for statistics over everyone: like tracked_member,
+    but moderators and members without the Fresh or Regular role too."""
+    if getattr(member, "bot", False):
+        return None
+    role_ids = {r.id for r in getattr(member, "roles", [])}
+    avatar = getattr(member, "display_avatar", None)
+    return {"id": member.id, "name": member.display_name,
+            "regular": bool(config.REGULAR_ROLE_ID) and config.REGULAR_ROLE_ID in role_ids,
+            "tracked": tracked_member(member) is not None,
+            "avatar_url": str(avatar.url) if avatar is not None else None}
+
+
+def _people(guild, people: str, characters: List[dict]) -> List[dict]:
+    if people == "tracked":
+        return [{**m, "tracked": True} for m in tracked_members(guild)]
+    linked = {c["discord_id"] for c in characters if c.get("discord_id")}
+    rows = (_any_member(member) for member in getattr(guild, "members", []))
+    return [m for m in rows if m and (m["tracked"] or m["id"] in linked)]
+
+
+def _streak(states: List[str]) -> int:
+    """Raids attended in a row, counting back from the newest."""
+    count = 0
+    for state in reversed(states):
+        if state == "absent":
+            break
+        count += 1
+    return count
+
+
+def statistics(guild, *, kinds: Iterable[str] = KINDS, night_ids: Iterable[int] = (), last: Optional[int] = None,
+               since: Optional[str] = None, until: Optional[str] = None, per_evening: bool = True,
+               count_excused: bool = True, people: str = "tracked", min_attended: Optional[int] = None,
+               min_kills: Optional[int] = None) -> dict:
+    """Attendance over a chosen set of finished raids, with the same rules
+    as the overview: the raids of one kind and date count as one evening
+    (`per_evening`), present means at least `min_kills` boss kills,
+    excusals count as attended (`count_excused`). The raids are the nights
+    `night_ids` when given, else those of `kinds`; then only the `last`
+    raids (evenings) between `since` and `until`. Read-only: nothing is
+    stored and no WarcraftLogs requests are made."""
+    min_attended = int(config.ATTENDANCE_MIN_ATTENDED or 0) if min_attended is None else int(min_attended)
+    min_kills = max(1, int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1) if min_kills is None else int(min_kills))
+    ids = [int(i) for i in night_ids]
+    nights = raid_nights.finished(kinds=() if ids else list(kinds), ids=ids, since=since, until=until)
+    groups: Dict[tuple, List[dict]] = {}
+    for night in nights:
+        key = (night["raid_date"], night["kind"]) if per_evening else (night["raid_date"], night["kind"], night["id"])
+        groups.setdefault(key, []).append(night)
+    evenings = [raid_nights.evening(group) for _, group in sorted(groups.items(), key=lambda g: g[0])]
+    if last:
+        evenings = evenings[-int(last):]
+    players_by = raid_nights.evening_players(evenings)
+    excused = evening_excusals(evenings) if count_excused else {}
+    characters = roster.characters()
+    result = compute(_people(guild, people, characters), characters, evenings, players_by, excused, exclusions(),
+                     min_attended=min_attended, min_kills=min_kills)
+    total = len(evenings)
+    for row in result["members"]:
+        states = row["nights"]
+        row["present"] = sum(1 for s in states if s == "present")
+        row["excused"] = sum(1 for s in states if s == "excused")
+        row["percent"] = round(100 * row["attended"] / total) if total else 0
+        row["streak"] = _streak(states)
+        row["last_attended"] = next((evenings[i]["raid_date"] for i in range(total - 1, -1, -1)
+                                     if states[i] == "present"), None)
+        row["meets"] = row["attended"] >= min_attended
+        if not row.get("tracked"):
+            row["category"] = None  # the Regular rule is only for Fresh and Regular members
+    raids = []
+    for i, e in enumerate(evenings):
+        counted = {n for n, k in (players_by.get(e["id"]) or {}).items() if k >= min_kills}
+        raids.append({
+            "id": e["id"], "night_ids": e["night_ids"], "raid_date": e["raid_date"], "kind": e["kind"],
+            "zone_name": e["zone_name"],
+            # several raids of one evening: their raids' names, not the first one's own name
+            "label": raid_nights.label(e if len(e["night_ids"]) == 1 else {**e, "name": None}),
+            "players": len(counted),
+            "present": sum(1 for r in result["members"] if r["nights"][i] == "present"),
+            "excused": sum(1 for r in result["members"] if r["nights"][i] == "excused"),
+        })
+    members = result["members"]
+    result.update({
+        "nights": raids,
+        "min_attended": min_attended,
+        "min_kills": min_kills,
+        "summary": {
+            "raids": total,
+            "members": len(members),
+            "meets": sum(1 for r in members if r["meets"]),
+            "average_percent": round(sum(r["percent"] for r in members) / len(members)) if members else 0,
+            "average_players": round(sum(r["players"] for r in raids) / total, 1) if total else 0,
+        },
+    })
+    return result

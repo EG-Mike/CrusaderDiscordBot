@@ -1070,6 +1070,46 @@ export interface AttendancePerson {
   characters: string[];
 }
 
+/** A finished raid night to pick on the Attendance statistics page. */
+export interface AttendanceRaid {
+  id: number;
+  raid_date: string;
+  kind: RaidKind;
+  label: string;
+  zone_name: string | null;
+  players: number;
+}
+
+export interface AttendanceRaids {
+  raids: AttendanceRaid[];
+  window: number;
+  min_attended: number;
+  min_kills: number;
+}
+
+export interface AttendanceStatistics {
+  /** The raids counted, oldest first (one per evening and kind unless counted apart). */
+  nights: { id: number; night_ids: number[]; raid_date: string; kind: RaidKind; zone_name: string | null; label: string; players: number; present: number; excused: number }[];
+  summary: { raids: number; members: number; meets: number; average_percent: number; average_players: number };
+  min_attended: number;
+  min_kills: number;
+  members: (AttendancePerson & {
+    tracked: boolean;
+    nights: AttendanceState[];
+    attended: number;
+    present: number;
+    excused: number;
+    percent: number;
+    streak: number;
+    last_attended: string | null;
+    meets: boolean;
+    /** Only for Fresh and Regular members. */
+    category: AttendanceCategory | null;
+  })[];
+  excluded: AttendancePerson[];
+  unmatched: { name: string; raids: number }[];
+}
+
 export interface AttendanceOverview {
   /** Evenings with a finished main raid, oldest first: main raids of one evening count as one.
    * `id` is the evening's first raid night (excusals go there); `zone_name` joins its raids. */

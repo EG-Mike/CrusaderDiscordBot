@@ -65,6 +65,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
       { to: "/auction-prices", label: "Auction prices", icon: Coins, level: "moderator" },
       { to: "/applications", label: "Applications", icon: ClipboardList, level: "reviewer", count: (status) => status.counts.pending_applications },
       { to: "/attendance", label: "Attendance", icon: CalendarCheck, level: "moderator" },
+      { to: "/attendance/statistics", label: "Attendance statistics", icon: BarChart3, level: "moderator" },
     ],
   },
   {
