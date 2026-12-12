@@ -242,6 +242,10 @@ version or raid tier is a configuration change.
   finished meanwhile), and characters in the raids linked to nobody.
   `cogs/attendance.py` keeps the attendance channel's messages; the
   dashboard's Raid nights and Attendance pages are `webapi/raids_api.py`.
+  `raid_attendance.statistics`: the same counting over chosen finished
+  raids (`raid_nights.finished`: kinds or picked ids, dates, the last N
+  evenings), threshold and options from the Attendance statistics page
+  (`/api/attendance/statistics`, read-only; CSV export in the browser).
 - `card_stats.py`: statistics on the application card, `/lookup` and the
   application pages, e.g. raid boss kills, from the character's
   achievement statistics (read by `gear.fetch`, stored as

@@ -21,6 +21,11 @@ attendance (raid_attendance.py, cogs/attendance.py).
   POST   /api/attendance/exclusions          {"member_id", "reason"?}: leave out for a while
   DELETE /api/attendance/exclusions/{member_id}   take back (missed main raids are excused)
   POST   /api/attendance/post                update the attendance messages in Discord now
+  GET    /api/attendance/raids               finished raid nights to pick for the statistics
+  POST   /api/attendance/statistics          {"raids": "main"|"alt"|"both"|"picked", "night_ids"?, "last"?,
+                                             "since"?, "until"?, "per_evening"?, "count_excused"?,
+                                             "people": "tracked"|"everyone", "min_attended"?, "min_kills"?}:
+                                             attendance over those raids (read-only)
 
 Moderators only. Actions go through the raid-log cog's interaction-free
 methods, so the night's Discord message follows; changes are audited and
@@ -31,7 +36,8 @@ travel as strings.
 """
 
 import asyncio
-from typing import Optional
+import re
+from typing import List, Optional
 
 import config
 import raid_attendance
@@ -427,6 +433,112 @@ async def remove_exclusion(request):
     return json_response({"ok": True, "excused": excused})
 
 
+# --- attendance statistics ------------------------------------------------------------------
+
+STATISTICS_NIGHTS = 200  # raids one request can pick
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+async def attendance_raids(request):
+    """Finished raid nights to pick for the statistics, newest first."""
+    denied, _ = _attendance(request)
+    if denied:
+        return denied
+    nights = await asyncio.to_thread(raid_nights.finished)
+    counts = await asyncio.to_thread(raid_nights.players_for, [n["id"] for n in nights])
+    return json_response({"raids": [
+        {"id": n["id"], "raid_date": n["raid_date"], "kind": n["kind"], "label": raid_nights.label(n),
+         "zone_name": n["zone_name"], "players": len(counts.get(n["id"]) or {})}
+        for n in reversed(nights)],
+        # the attendance rules, to start from
+        "window": int(config.ATTENDANCE_WINDOW or 0),
+        "min_attended": int(config.ATTENDANCE_MIN_ATTENDED or 0),
+        "min_kills": int(config.ATTENDANCE_MIN_KILLS_PER_LOG or 1)})
+
+
+def _int(body: dict, key: str, low: int, high: int) -> Optional[int]:
+    value = body.get(key)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise BadRequest(f"{key} must be a whole number.")
+    try:
+        number = int(value)
+    except ValueError:
+        raise BadRequest(f"{key} must be a whole number.") from None
+    if not low <= number <= high:
+        raise BadRequest(f"{key} must be between {low} and {high}.")
+    return number
+
+
+def _date(body: dict, key: str) -> Optional[str]:
+    value = body.get(key)
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or not DATE_RE.match(value):
+        raise BadRequest("Dates look like 2026-12-31.")
+    return value
+
+
+def _statistics_query(body: dict) -> dict:
+    """The statistics' options from the page, checked."""
+    raids = body.get("raids", "main")
+    if raids not in ("main", "alt", "both", "picked"):
+        raise BadRequest("Pick main raids, alt raids, both or picked raids.")
+    night_ids: List[int] = []
+    if raids == "picked":
+        picked = body.get("night_ids")
+        if not isinstance(picked, list) or not picked:
+            raise BadRequest("Pick at least one raid.")
+        if len(picked) > STATISTICS_NIGHTS:
+            raise BadRequest(f"Pick at most {STATISTICS_NIGHTS} raids.")
+        try:
+            night_ids = [int(i) for i in picked]
+        except (TypeError, ValueError):
+            raise BadRequest("Unknown raid night.") from None
+    people = body.get("people", "tracked")
+    if people not in raid_attendance.PEOPLE:
+        raise BadRequest("Pick Fresh and Regular members, or everyone with a character.")
+    since, until = _date(body, "since"), _date(body, "until")
+    if since and until and since > until:
+        raise BadRequest("The first date is after the last one.")
+    return {
+        "kinds": {"main": ("main",), "alt": ("alt",), "both": raid_attendance.KINDS}.get(raids, ()),
+        "night_ids": night_ids,
+        "last": None if raids == "picked" else _int(body, "last", 1, raid_attendance.LAST_LIMIT),
+        "since": since, "until": until,
+        "per_evening": body.get("per_evening", True) is not False,
+        "count_excused": body.get("count_excused", True) is not False,
+        "people": people,
+        "min_attended": _int(body, "min_attended", 0, raid_attendance.LAST_LIMIT),
+        "min_kills": _int(body, "min_kills", 1, 50),
+    }
+
+
+async def attendance_statistics(request):
+    """Attendance over the raids picked on the page (nothing is stored)."""
+    denied, _ = _attendance(request)
+    if denied:
+        return denied
+    try:
+        query = _statistics_query(await read_json(request))
+    except BadRequest as exc:
+        return error(str(exc), 400)
+    guild = auth.guild_for(request.app[BOT_KEY])
+    result = await asyncio.to_thread(raid_attendance.statistics, guild, **query)
+    keys = ("nights", "attended", "present", "excused", "percent", "streak", "last_attended", "meets", "category")
+    return json_response({
+        "nights": result["nights"],
+        "summary": result["summary"],
+        "min_attended": result["min_attended"],
+        "min_kills": result["min_kills"],
+        "members": [{**_person(r), "tracked": bool(r.get("tracked")), **{k: r[k] for k in keys}}
+                    for r in result["members"]],
+        "excluded": [_person(r) for r in result["excluded"]],
+        "unmatched": result["unmatched"],
+    })
+
+
 async def post_attendance(request):
     denied, cog = _attendance(request)
     if denied:
@@ -467,3 +579,5 @@ def register(app):
     app.router.add_post("/api/attendance/exclusions", add_exclusion)
     app.router.add_delete("/api/attendance/exclusions/{member_id}", remove_exclusion)
     app.router.add_post("/api/attendance/post", post_attendance)
+    app.router.add_get("/api/attendance/raids", attendance_raids)
+    app.router.add_post("/api/attendance/statistics", attendance_statistics)

@@ -28,6 +28,7 @@ import AuctionPricesPage from "./pages/AuctionPrices";
 import RankSyncPage from "./pages/RankSync";
 import RaidsPage from "./pages/Raids";
 import AttendancePage from "./pages/Attendance";
+import AttendanceStatisticsPage from "./pages/AttendanceStatistics";
 import NameTagsPage from "./pages/NameTags";
 import CardStatisticsPage from "./pages/CardStatistics";
 import CardLayoutPage from "./pages/CardLayout";
@@ -108,6 +109,7 @@ export default function App() {
           <Route path="/raids" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
           <Route path="/raids/:id" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
           <Route path="/attendance" element={<RequireLevel level="moderator"><AttendancePage /></RequireLevel>} />
+          <Route path="/attendance/statistics" element={<RequireLevel level="moderator"><AttendanceStatisticsPage /></RequireLevel>} />
           <Route path="/name-tags" element={<RequireLevel level="moderator"><NameTagsPage /></RequireLevel>} />
           <Route path="/applications" element={<RequireLevel level="reviewer"><ApplicationsPage /></RequireLevel>} />
           <Route path="/applications/statistics" element={<RequireLevel level="moderator"><CardStatisticsPage /></RequireLevel>} />
