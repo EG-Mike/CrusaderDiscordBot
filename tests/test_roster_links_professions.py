@@ -95,6 +95,26 @@ class ProfessionTests(Scoped, unittest.IsolatedAsyncioTestCase):
             await roster.refresh_profiles(bot, roster.characters())  # logged out since: read again
         self.assertEqual(read.await_count, 2)
 
+    async def test_one_bad_character_doesnt_stop_the_others(self):
+        roster.store_roster([char(1, 30), char(2, 30, name="Jaina", surname="Proud")], "encore")
+
+        async def profile(_bot, slug_, session=None):
+            return char(1, 31, guild_rank=None) if slug_ == "eggmike-thewhite" else char(2, 32, name="Jaina",
+                                                                                          surname="Proud")
+        real = roster.store_profile
+
+        def store(found):
+            if found["character_id"] == 1:
+                raise ValueError("bad data")
+            return real(found)
+
+        with mock.patch.object(wow_api, "character_profile", profile), \
+                mock.patch.object(wow_api, "character_professions", mock.AsyncMock(return_value=PROFESSIONS)), \
+                mock.patch.object(roster, "store_profile", store), self.assertLogs("wow-apply-bot.roster", "ERROR"):
+            result = await roster.refresh_profiles(SimpleNamespace(), roster.characters())
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(roster.get("jaina-proud")["level"], 32)
+
     async def test_posted_roster_shows_icons_and_skill(self):
         channel = FakeChannel()
         cog = roster_cog.RosterCog.__new__(roster_cog.RosterCog)
