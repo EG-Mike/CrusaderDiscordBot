@@ -536,7 +536,8 @@ set in the dashboard.
   per zone by `raids.fight_zones`). The raid-log message shows date,
   players and bosses, can be renamed, and has its own layout page.
   Raid summaries page (started): posted summaries, their loot (add,
-  replace, look names up again), note and media link, and the finished
+  replace by pasting the Gargul CSV, redraw the Discord post, flagged
+  when the post's item names are older than the lookup), note and media link, and the finished
   raids waiting for a summary. Possible next: a preview of the summary,
   editing more of it, and loot statistics.
   Records page (done): per raid the fastest clear, first and fastest kill

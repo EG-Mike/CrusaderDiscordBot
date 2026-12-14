@@ -1174,6 +1174,8 @@ export interface RaidSummaryLoot {
 export interface RaidSummaryDetail extends RaidSummary {
   note: string | null;
   loot: RaidSummaryLoot[];
+  /** The Discord post shows item names that differ from the current lookup. */
+  discord_outdated: boolean;
 }
 
 export interface RaidSummaryWaiting {

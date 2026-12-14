@@ -742,8 +742,10 @@ which is why the DM also includes a plain-text fallback instruction.
    loot section: item names/icons come from Blizzard's API, else Wowhead's
    tooltip service (`wowhead.py`) - if they keep coming back as "Item
    #NNNNN" placeholders, check the Wowhead game version (Settings, Item &
-   spell icons, advanced), then use "Look up names" on the Raid summaries
-   page (or 🎁 Add/Update Loot again in Discord).
+   spell icons, advanced), then use "Update Discord post" on the Raid
+   summaries page (or 🎁 Add/Update Loot again in Discord). The page says
+   when a post in Discord shows older item names than the lookup has now.
+   The Gargul CSV can be pasted there too ("Add loot" / "Replace loot").
 
 ### 11. Raid nights and attendance (optional, `cogs/raid_logs.py`, `cogs/attendance.py`)
 

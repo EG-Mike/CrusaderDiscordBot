@@ -127,8 +127,22 @@ async def _detail(cog, message_id: int) -> Optional[dict]:
             "quality": item.get("quality"), "url": item.get("wowhead_url"),
             "character": entry["character"], "offspec": bool(entry.get("offspec")), "date": entry.get("date"),
         })
-    row.update(note=record.get("note"), loot=loot)
+    row.update(note=record.get("note"), loot=loot, discord_outdated=_discord_outdated(record, loot))
     return row
+
+
+def _discord_outdated(record: dict, loot: list) -> bool:
+    """True when the loot drawn in Discord misses item names the lookup
+    knows now (e.g. a post made while new items were still "Item #id"):
+    the moderator can then update the post."""
+    drawn = "\n".join(str(block.get("content") or "") for block in record.get("loot_blocks") or []
+                      if isinstance(block, dict))
+    if not loot:
+        return False
+    if not drawn:
+        return True
+    return any(entry["name"] and not entry["name"].startswith("Item #") and entry["name"] not in drawn
+               for entry in loot)
 
 
 async def get_summary(request):

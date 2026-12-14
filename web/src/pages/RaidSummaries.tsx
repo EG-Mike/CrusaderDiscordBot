@@ -90,7 +90,7 @@ function Waiting({ nights, onPosted, className }: { nights: RaidSummaryWaiting[]
     setBusy(id);
     try {
       await api.post(`/api/raids/${id}/summary`);
-      toast("ok", "Raid summary posted. Add the loot with “Replace loot”.");
+      toast("ok", "Raid summary posted. Add the loot with “Add loot”.");
       onPosted();
     } catch (e) {
       toast("error", message(e, "Couldn't post the raid summary"));
@@ -311,7 +311,7 @@ function LootCard({ detail, onSaved }: { detail: RaidSummaryDetail; onSaved: (d:
     setRefreshing(true);
     try {
       const d = await api.post<RaidSummaryDetail>(`/api/raid-summaries/${detail.id}/loot`, { refresh: true });
-      toast("ok", "Item names looked up again and the summary updated.");
+      toast("ok", "Item names looked up again and the Discord post updated.");
       onSaved(d);
     } catch (e) {
       toast("error", message(e, "Couldn't look the items up"));
@@ -330,25 +330,38 @@ function LootCard({ detail, onSaved }: { detail: RaidSummaryDetail; onSaved: (d:
         {detail.loot.length > 0 && (
           <Segmented label="Show" value={view} options={[["list", "In order"], ["players", "Per player"]] as const} onChange={setView} />
         )}
-        {detail.loot.length > 0 && (
-          <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={refreshing} onClick={refresh} title="Look the item names and icons up again and update the summary">
-            Look up names
+        {detail.loot.length > 0 && !detail.discord_outdated && (
+          <Button size="sm" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={refreshing} onClick={refresh} title="Look the item names and icons up again and redraw the loot in the Discord post">
+            Update Discord post
           </Button>
         )}
-        <Button size="sm" variant={detail.loot.length ? "outline" : "primary"} icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setReplacing(true)}>
+        <Button size="sm" variant={detail.loot.length ? "outline" : "primary"} icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setReplacing(true)} title="Paste or upload the Gargul CSV export">
           {detail.loot.length ? "Replace loot" : "Add loot"}
         </Button>
       </header>
+      {detail.discord_outdated && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-gold/5 px-4 py-2 md:px-5">
+          <p className="mr-auto text-2xs text-gold">
+            The post in Discord still shows older item names or icons than the ones here.
+          </p>
+          <Button size="sm" variant="primary" icon={<RefreshCw className="h-3.5 w-3.5" />} loading={refreshing} onClick={refresh}>
+            Update Discord post
+          </Button>
+        </div>
+      )}
       {unresolved > 0 && (
         <p className="border-b border-line px-4 py-2 text-2xs text-gold md:px-5">
           {unresolved} item{unresolved === 1 ? " has" : "s have"} no name yet: neither Blizzard nor Wowhead knew {unresolved === 1 ? "it" : "them"}.
-          Try “Look up names” later, or check the{" "}
+          Try “Update Discord post” later, or check the{" "}
           <SettingsLink to="/settings?group=icons#WOWHEAD_DATA_ENV" className="text-gold hover:underline">Wowhead game version</SettingsLink>.
         </p>
       )}
       {detail.loot.length === 0 ? (
         <EmptyState icon={<Gift className="h-6 w-6" />} title="No loot on this summary yet">
-          Add the Gargul export here, or with the 🎁 button on the summary in Discord.
+          <p>Paste or upload the Gargul CSV export here, or use the 🎁 button on the summary in Discord.</p>
+          <Button className="mt-3" variant="primary" icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setReplacing(true)}>
+            Paste loot export
+          </Button>
         </EmptyState>
       ) : view === "list" ? (
         <ul className="divide-y divide-line">

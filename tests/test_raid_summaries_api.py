@@ -96,9 +96,17 @@ class ApiTests(ApiCase):
         self.assertEqual([(l["name"], l["character"], l["offspec"]) for l in detail["loot"]],
                          [("Thing 278508", "Eggmike", False), ("Thing 278513", "Moff", True)])
         self.assertTrue(detail["loot"][0]["url"])
+        self.assertFalse(detail["discord_outdated"])
+
+        # A post drawn while the items were still unknown is flagged as outdated.
+        stale = dict(self.summaries.summary_record(900))
+        stale["loot_blocks"] = [{"content": "**Loot**\nItem #278508\nItem #278513", "chars": 1, "units": 2}]
+        self.summaries.store.set(900, **stale)
+        self.assertTrue((await (await self.client.get("/api/raid-summaries/900")).json())["discord_outdated"])
 
         resp = await self.client.post("/api/raid-summaries/900/loot", json={"refresh": True}, headers=self.headers)
         self.assertEqual(resp.status, 200)
+        self.assertFalse((await resp.json())["discord_outdated"])
 
         resp = await self.client.put("/api/raid-summaries/900/note",
                                      json={"note": "GG", "media_link": "https://youtu.be/x"}, headers=self.headers)
