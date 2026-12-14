@@ -490,9 +490,12 @@ EMOJI_BLIZZARD_NAMESPACES = ["static-forever", "static-classic", "static"]
 # always tried first and its images are used whenever it has them.
 EMOJI_WOWHEAD_FALLBACK = True
 
-# The game version Wowhead lookups use (Wowhead's "dataEnv"): 5 = TBC
-# Classic, 4 = Classic Era, 1 = the modern game. Only used by the fallback.
-EMOJI_WOWHEAD_DATA_ENV = 5
+# The game version Wowhead lookups use (Wowhead's "dataEnv"): 16 = WoW
+# Forever, 5 = TBC Classic, 4 = Classic Era, 1 = the modern game. Used by
+# every Wowhead fallback (emoji, raid summary loot names; wowhead.py). Item
+# and spell IDs differ per game version. Replaces EMOJI_WOWHEAD_DATA_ENV,
+# whose saved values are ignored (they predate Forever).
+WOWHEAD_DATA_ENV = 16
 
 # --- Icon sourcing ---
 # All class/role/spec icons use the same mechanism: bot-owned "application

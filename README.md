@@ -298,13 +298,22 @@ Every poll carries the footer from `config.POLL_FOOTER`.
    summarizing a log that's already been used for attendance (or vice
    versa) costs zero extra WarcraftLogs requests for anything already
    cached. (Roster composition, per point 4 above, is a separate lazy fetch.)
-9. Item names/links come from Wowhead (looked up by ID and cached
-   permanently, since Gargul's export only gives an item ID) - see the
-   setup step below and `wowhead.py`. Each loot line's icon is a real
+9. Item names and icons come from Blizzard's API, and from Wowhead's
+   tooltip service for items Blizzard doesn't have yet (new raid loot on
+   Forever has an icon on Blizzard but no item record for a while; the
+   Wowhead game version is a setting, WoW Forever by default). Both are
+   looked up by ID and cached, since Gargul's export only gives an item
+   ID; links use the item link setting. Each loot line's icon is a real
    Discord emoji, auto-provisioned the first time that item shows up in a
    summary through the emoji library (one emoji per icon, shared with every
    item/spell using that icon - see "Emoji") - never consumes the server's
    own emoji slots.
+10. The dashboard's **Raid summaries** page (moderators) lists the posted
+    summaries and the finished main/alt raids still waiting for one (post
+    it from there). Per summary: its loot (item names, icons, links, per
+    player), "Add/Replace loot" (upload or paste the Gargul export), "Look
+    up names" (after an item had no name), and the note and media link.
+    Every change edits the summary in Discord, as its own buttons do.
 
 ## Commands
 
@@ -723,9 +732,11 @@ which is why the DM also includes a plain-text fallback instruction.
    one exact field layout). Leave it unset to skip straight to pasting a
    link in the modal.
 7. **Before relying on it**, post one real summary and sanity-check the
-   loot section: item names/icons come from Wowhead's `&xml` data feed (see
-   `wowhead.py`) - if they keep coming back as "Item #NNNNN" placeholders,
-   test a single known item ID first.
+   loot section: item names/icons come from Blizzard's API, else Wowhead's
+   tooltip service (`wowhead.py`) - if they keep coming back as "Item
+   #NNNNN" placeholders, check the Wowhead game version (Settings, Item &
+   spell icons, advanced), then use "Look up names" on the Raid summaries
+   page (or 🎁 Add/Update Loot again in Discord).
 
 ### 11. Raid nights and attendance (optional, `cogs/raid_logs.py`, `cogs/attendance.py`)
 
@@ -1297,7 +1308,8 @@ config/              - all tunable config, split into:
   overrides.py         - applies deployment_local.py (per-machine, gitignored) and
                         web-dashboard settings on top of deployment.py's defaults
 wcl_client.py        - WarcraftLogs API client (fights/rankings/deaths/roster, cached per-report)
-wowhead.py           - Wowhead item name/icon/link lookup (cached permanently by item ID)
+wowhead.py           - Wowhead tooltip lookups (item/spell name, icon, quality) for what
+                        Blizzard lacks, per Wowhead game version (cached on success)
 blizzard_client.py   - optional Blizzard Game Data API client (item/spell icons, character
                         armory) - preferred over wowhead.py when BLIZZARD_CLIENT_ID/SECRET
                         are set, otherwise unused
@@ -1388,9 +1400,8 @@ when adding a new persistent component elsewhere.
   returning `[]` instead of the expected role-bucketed dict for some
   fights - handled, but a reminder these WCL shapes vary more than the
   docs suggest. Post one real summary and check each section actually
-  populated before trusting it. Item lookups (`wowhead.py`)
-  use Wowhead's long-standing `&xml` endpoint, so that part carries a
-  lighter caveat. The
+  populated before trusting it. Item lookups use Blizzard's API,
+  then Wowhead's tooltip service (`wowhead.py`). The
   ✏️ Edit button's `message.edit(view=...)` call on an already-posted forum
   thread message follows the same pattern already used for announcements'
   Edit button, but specifically for a `LayoutView`-based forum *thread*

@@ -78,7 +78,12 @@ settings change, not a code change.
     documents are about 6.5 MB and 12.5 MB gzipped; reading both takes
     about 3 s and ~150 MB of memory in Python (auction_prices.py).
   - Item names: `static-forever-{region}` `item/{id}` (some ids are 404)
-    and `search/item?name.en_US=...`.
+    and `search/item?name.en_US=...`. New items (seen with the first
+    raid's loot, e.g. 278508) answer 404 under `item/{id}` and are missing
+    from `search/item`, while `media/item/{id}` already has their icon.
+    Their names come from Wowhead's tooltip service with `dataEnv=16`
+    (WoW Forever): `nether.wowhead.com/tooltip/item/{id}?dataEnv=16`
+    (`WOWHEAD_DATA_ENV`, wowhead.py).
   - Try it: `python scripts/auction_lookup.py --faction horde "Linen Cloth"`
     (per house: listings, quantity for sale, cheapest and median price),
     `--fingerprint` for each house's most expensive listings.

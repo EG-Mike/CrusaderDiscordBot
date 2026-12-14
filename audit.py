@@ -68,6 +68,8 @@ KINDS = {
     "auction": "Auction prices",
     "rank_sync": "Rank sync",
     "name_tag": "Name tag",
+    "raids": "Raids",
+    "attendance": "Attendance",
     "audit": "Audit log",
     "other": "Other",
 }

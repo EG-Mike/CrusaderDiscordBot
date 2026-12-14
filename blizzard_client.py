@@ -16,7 +16,9 @@ what Blizzard's API answers for WoW Forever.
     static namespace (e.g. static-forever-eu)
 
 A failed item lookup falls back to a plain "Item #<id>" with no icon and
-is retried next time; nothing here raises for a missing item.
+is retried next time; nothing here raises for a missing item. An item
+Blizzard has an icon for but no record of (new items can lag behind) comes
+back as "Item #<id>" with its icon; callers ask Wowhead for the name.
 """
 
 import time
@@ -137,20 +139,22 @@ class BlizzardClient:
         for the string->int mapping, since Blizzard's API returns a named
         quality type (e.g. "EPIC"), not Wowhead's numeric id.
 
-        Same cache-worthiness contract as wowhead.py's get_item(): a
-        result is only cached if it fully resolved (icon_slug present AND
-        name isn't the "Item #<id>" placeholder) - see _is_resolved.
+        A result is cached once it has an icon (_has_icon), also when
+        Blizzard has the icon but no item record yet (name "Item #<id>");
+        failures are retried next time.
         """
         # Per namespace: the same id is a different item in another game version.
         cache_key = f"{_namespace(self.region)}:{item_id}"
         cached = self._cache.get(cache_key)
-        if cached is not None and _is_resolved(cached, item_id):
+        if cached is not None and _has_icon(cached):
             log.debug("Item %s: cache hit, skipping Blizzard API fetch", item_id)
             return cached
         log.debug("Item %s: cache miss (or unresolved entry) - fetching from Blizzard API", item_id)
 
         result = await self._fetch(item_id)
-        if _is_resolved(result, item_id):
+        # An icon without an item record (a new item) is kept too: callers take
+        # the name from Wowhead, and asking Blizzard every time would be wasted.
+        if _has_icon(result):
             self._cache.set(cache_key, **result)
         return result
 
@@ -171,15 +175,21 @@ class BlizzardClient:
         try:
             async with aiohttp.ClientSession(trust_env=True) as session:
                 async with session.get(f"{base}/data/wow/item/{item_id}", params=params, headers=headers) as resp:
+                    # New items (e.g. a new raid's loot on Forever) can be missing here while their
+                    # icon is already under media/item: keep asking for the icon.
                     if resp.status == 404:
-                        log.warning("Blizzard API has no item %s under namespace %s - using placeholder", item_id, namespace)
-                        return fallback
-                    resp.raise_for_status()
-                    item_data = await resp.json()
+                        log.info("Blizzard API has no item %s under namespace %s", item_id, namespace)
+                        item_data = {}
+                    else:
+                        resp.raise_for_status()
+                        item_data = await resp.json()
 
                 async with session.get(f"{base}/data/wow/media/item/{item_id}", params=params, headers=headers) as resp:
-                    resp.raise_for_status()
-                    media_data = await resp.json()
+                    if resp.status == 404:
+                        media_data = {}
+                    else:
+                        resp.raise_for_status()
+                        media_data = await resp.json()
         except Exception:
             log.warning(
                 "Blizzard API lookup failed for item %s (namespace %s) - using placeholder",
@@ -284,5 +294,5 @@ _QUALITY_TYPE_TO_INT = {
 _PLACEHOLDER_SPELL_ICON_SLUGS = {"inv_misc_questionmark"}
 
 
-def _is_resolved(result: dict, item_id: int) -> bool:
-    return result.get("icon_slug") is not None and result.get("name") != f"Item #{item_id}"
+def _has_icon(result: dict) -> bool:
+    return result.get("icon_slug") is not None

@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import {
   Bot,
+  CalendarCheck,
   Check,
   ChevronsUp,
   ClipboardCopy,
@@ -23,6 +24,7 @@ import {
   Sparkles,
   SquareMousePointer,
   SquareSlash,
+  Swords,
   Tag,
   Users,
   Vote,
@@ -57,6 +59,8 @@ export const KINDS: Record<AuditKind, { label: string; tone: Tone; icon: LucideI
   auction: { label: "Auction prices", tone: "gold", icon: Coins },
   rank_sync: { label: "Rank sync", tone: "info", icon: ChevronsUp },
   name_tag: { label: "Name tag", tone: "info", icon: Tag },
+  raids: { label: "Raids", tone: "gold", icon: Swords },
+  attendance: { label: "Attendance", tone: "info", icon: CalendarCheck },
   audit: { label: "Audit log", tone: "neutral", icon: ScrollText },
   other: { label: "Other", tone: "neutral", icon: Sparkles },
 };

@@ -187,6 +187,16 @@ version or raid tier is a configuration change.
   helpers (`report_url`, `character_url`, `guild_url`). WarcraftLogs
   points are per field even when aliased into one request: keep requests
   few and cache them (`docs/wow-forever-api.md`).
+- `cogs/raid_summary.py`: raid summaries in the raid-summary forum.
+  Posted summaries are records in `raid_summary_store.json` keyed by the
+  message with the buttons; changes go through interaction-free methods
+  (`set_loot`, `set_note`, `posted_summaries`; `_reconcile_pages` returns
+  an error text) that the summary's buttons and the dashboard's Raid
+  summaries page (`webapi/raid_summaries_api.py`) both call. Loot item
+  names and icons: Blizzard (`blizzard_client.get_item`, which keeps an
+  icon even when the item record is 404, as for new Forever items), then
+  Wowhead's tooltip service (`wowhead.py`, game version
+  `WOWHEAD_DATA_ENV`, 16 = Forever) for the name.
 - `raid_nights.py`: raid nights: the WarcraftLogs reports of one raid
   together (same local date and raid, started within
   `RAID_LOG_DUPLICATE_WINDOW_MINUTES`; moved by hand on the Raid nights
@@ -520,6 +530,10 @@ set in the dashboard.
   apart; `raid_nights.summary_ref` picks it when the log is split; fights
   per zone by `raids.fight_zones`). The raid-log message shows date,
   players and bosses, can be renamed, and has its own layout page.
+  Raid summaries page (started): posted summaries, their loot (add,
+  replace, look names up again), note and media link, and the finished
+  raids waiting for a summary. Possible next: a preview of the summary,
+  editing more of it, and loot statistics.
   Still to look at on Forever data: Tier recap, Records, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the
