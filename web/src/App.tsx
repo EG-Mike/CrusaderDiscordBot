@@ -30,6 +30,7 @@ import RaidsPage from "./pages/Raids";
 import AttendancePage from "./pages/Attendance";
 import AttendanceStatisticsPage from "./pages/AttendanceStatistics";
 import RaidSummariesPage from "./pages/RaidSummaries";
+import RecordsPage from "./pages/Records";
 import NameTagsPage from "./pages/NameTags";
 import CardStatisticsPage from "./pages/CardStatistics";
 import CardLayoutPage from "./pages/CardLayout";
@@ -111,6 +112,7 @@ export default function App() {
           <Route path="/raids/:id" element={<RequireLevel level="moderator"><RaidsPage /></RequireLevel>} />
           <Route path="/attendance" element={<RequireLevel level="moderator"><AttendancePage /></RequireLevel>} />
           <Route path="/attendance/statistics" element={<RequireLevel level="moderator"><AttendanceStatisticsPage /></RequireLevel>} />
+          <Route path="/records" element={<RequireLevel level="moderator"><RecordsPage /></RequireLevel>} />
           <Route path="/raid-summaries" element={<RequireLevel level="moderator"><RaidSummariesPage /></RequireLevel>} />
           <Route path="/raid-summaries/:id" element={<RequireLevel level="moderator"><RaidSummariesPage /></RequireLevel>} />
           <Route path="/name-tags" element={<RequireLevel level="moderator"><NameTagsPage /></RequireLevel>} />

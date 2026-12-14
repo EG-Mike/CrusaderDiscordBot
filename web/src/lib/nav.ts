@@ -73,7 +73,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { to: "/raids", label: "Raid nights", icon: FileText, level: "moderator" },
       { to: "/raid-summaries", label: "Raid summaries", icon: Swords, level: "moderator" },
-      { to: "/records", label: "Records", icon: Trophy, level: "moderator", soon: true },
+      { to: "/records", label: "Records", icon: Trophy, level: "moderator" },
       { to: "/tier-recap", label: "Tier recap", icon: BarChart3, level: "moderator", soon: true },
     ],
   },

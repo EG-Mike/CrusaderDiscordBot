@@ -196,7 +196,12 @@ version or raid tier is a configuration change.
   names and icons: Blizzard (`blizzard_client.get_item`, which keeps an
   icon even when the item record is 404, as for new Forever items), then
   Wowhead's tooltip service (`wowhead.py`, game version
-  `WOWHEAD_DATA_ENV`, 16 = Forever) for the name.
+  `WOWHEAD_DATA_ENV`, 16 = Forever) for the name. Records (fastest
+  kills and clears, best parses, raid statistics with who set them,
+  uptimes) are one value in that store (`records()`, `remove_record`;
+  committed after a post from a fresh read); `raid_records.py` lays them
+  out per raid for the dashboard's Records page (`webapi/records_api.py`),
+  records of raids that no longer count as older raids.
 - `raid_nights.py`: raid nights: the WarcraftLogs reports of one raid
   together (same local date and raid, started within
   `RAID_LOG_DUPLICATE_WINDOW_MINUTES`; moved by hand on the Raid nights
@@ -534,7 +539,10 @@ set in the dashboard.
   replace, look names up again), note and media link, and the finished
   raids waiting for a summary. Possible next: a preview of the summary,
   editing more of it, and loot statistics.
-  Still to look at on Forever data: Tier recap, Records, the raid cache
+  Records page (done): per raid the fastest clear, first and fastest kill
+  per boss, best parses per boss, raid records and uptimes; moderators
+  can remove a wrong record.
+  Still to look at on Forever data: Tier recap, the raid cache
   tools (`/raidsummary-refresh-cache`, `/raidsummary-refresh-report`).
 - Public access (done: groundwork): the dashboard can be reached from the
   internet behind Caddy, with Discord login required for everything and

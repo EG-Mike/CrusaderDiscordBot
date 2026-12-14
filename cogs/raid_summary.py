@@ -709,6 +709,39 @@ class RaidSummaryCog(commands.Cog):
             parses=records["parses"], buffs=records["buffs"], tier_stats=records["tier_stats"],
         )
 
+    def records(self) -> dict:
+        """Every record (fastest kills, clears, best parses, uptimes, raid
+        stats) for the dashboard's Records page (raid_records.py)."""
+        return self._get_records()
+
+    def remove_record(self, kind: str, key: str, sub: Optional[str] = None) -> bool:
+        """Removes one record, e.g. one set from a broken log; the next
+        summary then starts it again. kind: "kill" (key: encounter id; the
+        fastest kill only, the first kill stays), "clear" (key: raid name),
+        "parse" (key: encounter id, sub: character), "stat" (key: raid name,
+        sub: stat key) or "uptime" (key: raid name, sub: ability). Returns
+        False when there was no such record."""
+        records = self._get_records()
+        if kind == "kill":
+            entry = records["encounters"].get(str(key))
+            if not entry or entry.get("fastest_ms") is None:
+                return False
+            for field in ("fastest_ms", "fastest_report", "fastest_date"):
+                entry.pop(field, None)
+        elif kind == "clear":
+            if records["clears"].pop(str(key), None) is None:
+                return False
+        else:
+            bucket = {"parse": "parses", "stat": "tier_stats", "uptime": "buffs"}.get(kind)
+            group = records[bucket].get(str(key)) if bucket else None
+            if not group or sub not in group:
+                return False
+            del group[sub]
+            if not group:
+                del records[bucket][str(key)]
+        self._save_records(records)
+        return True
+
     def _normalize_tier_reports(self, stored: dict) -> list:
         """
         Returns the [{"code", "raid_type"}, ...] list from a tier-reports
@@ -1237,7 +1270,7 @@ class RaidSummaryCog(commands.Cog):
         )
 
     def _check_stat_record(self, records: dict, tier_name: str, stat_key: str, direction: str,
-                            value: float, delta_fmt) -> tuple:
+                            value: float, delta_fmt, holder: Optional[str] = None) -> tuple:
         """
         Generic "raid record" check for a top-N leaderboard's #1 entry,
         scoped per tier (records["tier_stats"][tier_name][stat_key]) - a
@@ -1256,14 +1289,14 @@ class RaidSummaryCog(commands.Cog):
         """
         prior = records["tier_stats"].get(tier_name, {}).get(stat_key)
         if prior is None:
-            return "", {"value": value}
+            return "", {"value": value, "name": holder}
 
         beat = value > prior["value"] if direction == "high" else value < prior["value"]
         if not beat:
             return "", None
 
         delta = abs(value - prior["value"])
-        return f" — 🏆 **New raid record!** (by {delta_fmt(delta)})", {"value": value}
+        return f" — 🏆 **New raid record!** (by {delta_fmt(delta)})", {"value": value, "name": holder}
 
     def _build_ranked_block(self, title: str, icon: str, values: dict, guild: discord.Guild, classes_map: dict,
                              value_fmt, records: dict = None, tier_name: str = None, stat_key: str = None,
@@ -1299,7 +1332,7 @@ class RaidSummaryCog(commands.Cog):
             badge = ""
             if i == 0 and records is not None and stat_key:
                 badge, update = self._check_stat_record(
-                    records, tier_name, stat_key, direction, value, delta_fmt or value_fmt
+                    records, tier_name, stat_key, direction, value, delta_fmt or value_fmt, holder=name
                 )
             lines.append(
                 f"{RANK_MEDALS[i]} {self._name_icon(guild, classes_map.get(name))}**{name}** — {value_fmt(value)}{badge}"
@@ -2292,6 +2325,9 @@ class RaidSummaryCog(commands.Cog):
         this commit differently. Only ever called once the corresponding
         Discord post/edit has actually succeeded - see both callers.
         """
+        # Read again: a record removed on the dashboard while this summary was
+        # being built stays removed.
+        records = self._get_records()
         newly_killed_ids = updates["newly_killed_ids"]
         new_fastest_kills = updates["new_fastest_kills"]
         clear_time_updates = updates["clear_time_updates"]

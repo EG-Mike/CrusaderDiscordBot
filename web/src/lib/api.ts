@@ -1190,3 +1190,57 @@ export interface RaidSummaryList {
   summaries: RaidSummary[];
   waiting: RaidSummaryWaiting[];
 }
+
+// Raid records (webapi/records_api.py, raid_records.py).
+export interface RecordBoss {
+  encounter_id: number;
+  name: string;
+  first_kill_date: string | null;
+  first_kill_url: string | null;
+  fastest_ms: number | null;
+  fastest_date: string | null;
+  fastest_url: string | null;
+}
+
+export interface RecordParse {
+  name: string;
+  percent: number;
+  date: string | null;
+  url: string | null;
+}
+
+export interface RecordStat {
+  key: string;
+  label: string;
+  unit: "damage" | "healing" | "percent" | "count";
+  best: "high" | "low";
+  value: number;
+  name: string | null;
+  date: string | null;
+  url: string | null;
+}
+
+export interface RecordUptime {
+  ability: string;
+  percent: number;
+  date: string | null;
+  url: string | null;
+}
+
+export interface RecordRaid {
+  name: string;
+  zone_id: number | null;
+  counted: boolean;
+  clear: { fastest_ms: number; date: string | null; url: string | null } | null;
+  bosses: RecordBoss[];
+  parses: { encounter_id: number; name: string; rows: RecordParse[] }[];
+  stats: RecordStat[];
+  uptimes: RecordUptime[];
+}
+
+export interface RecordsOverview {
+  enabled: boolean;
+  raids: RecordRaid[];
+  classes: Record<string, number>;
+  class_list: WowClass[];
+}
