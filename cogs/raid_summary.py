@@ -61,8 +61,9 @@ Design, per discussion:
     status tag is matched by name instead (config.CLEAR_STATUS_TAG_NAMES) -
     see _resolve_applied_tags().
   - Gargul's export gives itemID + winner only (no item name/icon/boss) -
-    see gargul_loot.py. Item name/icon/Wowhead link are resolved via
-    wowhead.py (permanently cached locally, itemID -> name never changes).
+    see gargul_loot.py. Item names and icons come from Blizzard's API, with
+    Wowhead's tooltip service (wowhead.py) for items Blizzard lacks; links
+    use the ITEM_LINK_URL setting.
     Boss attribution is NOT attempted (no reliable source for it - see
     gargul_loot.py's docstring), so loot is shown as one flat list in
     award order, not grouped per boss.
@@ -668,6 +669,8 @@ class RaidSummaryCog(commands.Cog):
         # applications/attendance/announcements.
         self.store = ApplicationStore(path="raid_summary_store.json")
         self._tags_problem: Optional[str] = None  # the last reason forum tags couldn't be created
+        # One change to a posted summary at a time (buttons and dashboard alike).
+        self._change_lock = asyncio.Lock()
 
     async def cog_load(self):
         # Registers both buttons' custom_ids so they keep working across
@@ -975,31 +978,30 @@ class RaidSummaryCog(commands.Cog):
 
     async def _get_item_data(self, item_id: int) -> dict:
         """
-        Item name/icon/quality for `item_id`, preferring self.bot.blizzard
-        (Blizzard's own Game Data API - see blizzard_client.py) over
-        self.bot.wowhead (wowhead.py's scraped XML feed) when the former is
-        configured - added after Wowhead's feed turned out to be IP-blocked
-        outright for this bot's host (see wowhead.py's module docstring).
-        bot.blizzard is None when BLIZZARD_CLIENT_ID/SECRET aren't set, so
-        this is a no-op fallback-to-Wowhead for anyone who hasn't set that
-        up - same behavior as before this existed.
-
-        Falls all the way through to Wowhead if Blizzard's lookup didn't
-        fully resolve (rather than trusting a partial Blizzard result) -
-        cheap insurance against one source having a gap (e.g. an item not
-        yet in Blizzard's Classic namespace) the other might still cover.
-        Always adds "wowhead_url" itself (gear.item_url: the ITEM_LINK_URL
-        setting for the game version, a pure string build) regardless of which source
-        resolved the name/icon/quality - see get_item()'s own docstring in
-        blizzard_client.py for why that client has no opinion on it.
+        Item name/icon/quality for `item_id`: Blizzard's API first (when its
+        keys are set), Wowhead's tooltip service (wowhead.py, the
+        WOWHEAD_DATA_ENV game version) for what Blizzard lacks. New items,
+        such as a new raid's loot on Forever, can have an icon on Blizzard
+        but no item record yet: the name and quality then come from Wowhead
+        and the icon stays Blizzard's. Always adds "wowhead_url"
+        (gear.item_url: the ITEM_LINK_URL setting), whoever resolved it.
         """
+        placeholder = f"Item #{item_id}"
         result = None
         if self.bot.blizzard is not None:
             result = await self.bot.blizzard.get_item(item_id)
-            if result.get("icon_slug") is None:
-                result = None  # didn't fully resolve - fall through to Wowhead instead of trusting a placeholder
-        if result is None:
-            result = await self.bot.wowhead.get_item(item_id)
+        if result is None or result.get("name") in (None, "", placeholder) or not result.get("icon_url"):
+            fallback = await self.bot.wowhead.get_item(item_id)
+            if result is None:
+                result = fallback
+            else:
+                result = dict(result)
+                if result.get("name") in (None, "", placeholder):
+                    result["name"] = fallback["name"]
+                    if result.get("quality") is None:
+                        result["quality"] = fallback.get("quality")
+                if not result.get("icon_url"):
+                    result["icon_url"], result["icon_slug"] = fallback.get("icon_url"), fallback.get("icon_slug")
         return {**result, "wowhead_url": gear.item_url(item_id)}
 
     async def _get_spell_icon_url(self, spell_id: int) -> str:
@@ -2792,8 +2794,9 @@ class RaidSummaryCog(commands.Cog):
         record["banner_url"] = content["banner_source"]
         record["loot_rows"] = loot_rows
 
-        ok = await self._reconcile_pages(interaction, last_message_id, record, content["page_views"])
-        if not ok:
+        error = await self._reconcile_pages(last_message_id, record, content["page_views"])
+        if error:
+            await interaction.followup.send(error, ephemeral=True)
             return
 
         self._commit_record_updates(content["records"], content["record_updates"], report_code, content["report_date"], content["tier_name"])
@@ -3050,9 +3053,9 @@ class RaidSummaryCog(commands.Cog):
             merged_pre_loot_blocks, [], merged_header_ctx, merged_note, merged_media_link,
             merged_record.get("banner_url"),
         )
-        ok = await self._reconcile_pages(interaction, survivor["message_id"], merged_record, page_views)
-        if not ok:
-            return {"ok": False, "error": "something went wrong updating the surviving thread - check the bot's logs"}
+        error = await self._reconcile_pages(survivor["message_id"], merged_record, page_views)
+        if error:
+            return {"ok": False, "error": error}
 
         try:
             thread = self.bot.get_channel(merged_record["thread_id"]) or await self.bot.fetch_channel(merged_record["thread_id"])
@@ -3079,16 +3082,15 @@ class RaidSummaryCog(commands.Cog):
 
     # --- editing / adding loot later ----------------------------------------
 
-    async def _reconcile_pages(self, interaction: discord.Interaction, last_message_id: int,
-                                record: dict, page_views: list) -> bool:
+    async def _reconcile_pages(self, last_message_id: int, record: dict, page_views: list) -> Optional[str]:
         """
-        Shared by _apply_edit (note/media), _on_add_loot_click (loot), and
+        Shared by set_note (note/media), set_loot (loot), and
         raidsummary_regenerate (everything) - edits existing thread
         messages page-by-page in place, sends new ones if the update made
         the summary longer, deletes leftovers if shorter, and re-persists
         the record under the (possibly new) last message's ID. Returns
-        True on success (caller sends its own follow-up on success; this
-        sends its own on failure).
+        None on success, else what went wrong (for the moderator), so
+        Discord and the dashboard can both call it.
 
         page_views is a list of {"content", "view"} specs, not raw views -
         see _render_pages. A media-link page (content set, view None) is
@@ -3112,12 +3114,8 @@ class RaidSummaryCog(commands.Cog):
             # tell it's unusable until picked. Removed here rather than
             # left for the moderator to notice and clean up by hand.
             self.store.delete(last_message_id)
-            await interaction.followup.send(
-                "Couldn't find the original thread - it may have been deleted. "
-                "(Its saved record has been cleared, so it won't show up again.)",
-                ephemeral=True,
-            )
-            return False
+            return ("Couldn't find the original thread - it may have been deleted. "
+                    "(Its saved record has been cleared, so it won't show up again.)")
 
         old_ids = record["page_message_ids"]
         new_ids = []
@@ -3148,8 +3146,7 @@ class RaidSummaryCog(commands.Cog):
                     pass
         except Exception:
             log.exception("Failed to reconcile raid summary pages")
-            await interaction.followup.send("Something went wrong updating the summary.", ephemeral=True)
-            return False
+            return "Something went wrong updating the summary in Discord; see the System log."
 
         record["page_message_ids"] = new_ids
 
@@ -3168,7 +3165,7 @@ class RaidSummaryCog(commands.Cog):
         if button_message_id != last_message_id:
             self.store.delete(last_message_id)
         self.store.set(button_message_id, **record)
-        return True
+        return None
 
     async def _on_edit_click(self, interaction: discord.Interaction):
         if not await member_is_moderator(interaction.guild, interaction.user.id):
@@ -3184,19 +3181,102 @@ class RaidSummaryCog(commands.Cog):
         await interaction.response.send_modal(modal)
 
     async def _apply_edit(self, interaction: discord.Interaction, last_message_id: int, note, media_link):
-        record = self.store.get(last_message_id)
-        if record is None:
-            await interaction.followup.send("Couldn't find this summary's saved data.", ephemeral=True)
-            return
+        result = await self.set_note(last_message_id, note, media_link)
+        await interaction.followup.send("Summary updated." if result["ok"] else result["error"], ephemeral=True)
 
-        record["note"] = note
-        record["media_link"] = media_link
+    # --- interaction-free changes (the summary's buttons and the dashboard) --------------------
+
+    def summary_record(self, message_id: int) -> Optional[dict]:
+        """The stored post of a summary by the ID of its message with the buttons."""
+        record = self.store.get(int(message_id))
+        return record if isinstance(record, dict) and "thread_id" in record else None
+
+    def posted_summaries(self) -> list:
+        """Every posted summary as (message_id, record), the newest post per
+        log only (a log posted again leaves its older record behind), newest
+        raid first."""
+        newest = {}
+        for key, record in self.store.items():
+            if not (isinstance(record, dict) and "thread_id" in record and record.get("report_code")):
+                continue
+            message_id = int(key)
+            seen = newest.get(record["report_code"])
+            if seen is None or message_id > seen[0]:
+                newest[record["report_code"]] = (message_id, record)
+        return sorted(newest.values(), key=lambda e: ((e[1].get("header_ctx") or {}).get("report_date") or "", e[0]),
+                      reverse=True)
+
+    def thread_url(self, thread_id: int) -> Optional[str]:
+        """The summary thread's link in Discord."""
+        thread = self.bot.get_channel(int(thread_id))
+        if thread is not None:
+            return thread.jump_url
+        forum = self.bot.get_channel(int(self.forum_channel_id or 0))
+        guild = getattr(forum, "guild", None) or (self.bot.guilds[0] if self.bot.guilds else None)
+        return f"https://discord.com/channels/{guild.id}/{int(thread_id)}" if guild is not None else None
+
+    def thread_name(self, thread_id: int) -> Optional[str]:
+        thread = self.bot.get_channel(int(thread_id))
+        return getattr(thread, "name", None)
+
+    async def resolve_loot(self, loot_rows: list) -> list:
+        """Loot rows with their item's name, icon, quality and link (the dashboard)."""
+        return await self._resolve_loot(loot_rows)
+
+    async def _redraw(self, message_id: int, record: dict) -> Optional[str]:
         page_views = self._render_pages(
             record["pre_loot_blocks"], record["loot_blocks"], record["header_ctx"],
-            note, media_link, record.get("banner_url"),
+            record.get("note"), record.get("media_link"), record.get("banner_url"),
         )
-        if await self._reconcile_pages(interaction, last_message_id, record, page_views):
-            await interaction.followup.send("Summary updated.", ephemeral=True)
+        return await self._reconcile_pages(message_id, record, page_views)
+
+    async def set_note(self, message_id: int, note: Optional[str], media_link: Optional[str]) -> dict:
+        """Changes a posted summary's note and media link. {"ok", "error"}."""
+        async with self._change_lock:
+            return await self._set_note(message_id, note, media_link)
+
+    async def _set_note(self, message_id: int, note: Optional[str], media_link: Optional[str]) -> dict:
+        record = self.summary_record(message_id)
+        if record is None:
+            return {"ok": False, "error": "Couldn't find this summary's saved data."}
+        record["note"] = (note or "").strip() or None
+        record["media_link"] = (media_link or "").strip() or None
+        error = await self._redraw(message_id, record)
+        return {"ok": error is None, "error": error}
+
+    async def set_loot(self, message_id: int, loot_rows: list, guild: Optional[discord.Guild] = None) -> dict:
+        """Replaces a posted summary's loot (rows from gargul_loot.parse_gargul_export),
+        looking item names and icons up again. {"ok", "error", "count"}."""
+        async with self._change_lock:
+            return await self._set_loot(message_id, loot_rows, guild)
+
+    async def _set_loot(self, message_id: int, loot_rows: list, guild: Optional[discord.Guild]) -> dict:
+        record = self.summary_record(message_id)
+        if record is None:
+            return {"ok": False, "error": "Couldn't find this summary's saved data.", "count": 0}
+        if guild is None:  # from the dashboard: the summary thread's server
+            thread = self.bot.get_channel(record["thread_id"])
+            guild = getattr(thread, "guild", None) or (self.bot.guilds[0] if self.bot.guilds else None)
+        resolved_loot = await self._resolve_loot(loot_rows)
+
+        # Composition for class icons on the winner names - cached per report
+        # since the summary was posted.
+        classes_map = {}
+        report_code = record.get("report_code")
+        if report_code:
+            try:
+                composition = await self.bot.wcl.get_report_role_composition(report_code)
+                classes_map = (composition or {}).get("classes", {})
+            except Exception:
+                log.warning("Role composition lookup failed while adding loot for %s", report_code, exc_info=True)
+
+        loot_lines = await self._build_loot_lines(resolved_loot, guild, classes_map)
+        record["loot_blocks"] = self._build_loot_blocks(loot_lines)
+        record["loot_rows"] = loot_rows
+        record["header_ctx"]["loot_count"] = len(resolved_loot)
+        record["header_ctx"]["loot_pending"] = not loot_rows
+        error = await self._redraw(message_id, record)
+        return {"ok": error is None, "error": error, "count": len(resolved_loot)}
 
     async def _on_add_loot_click(self, interaction: discord.Interaction):
         if not await member_is_moderator(interaction.guild, interaction.user.id):
@@ -3242,40 +3322,16 @@ class RaidSummaryCog(commands.Cog):
             await interaction.followup.send("Couldn't read that loot export file.", ephemeral=True)
             return
 
-        resolved_loot = await self._resolve_loot(loot_rows)
-
-        # Re-fetch composition for class icons on the winner names - cheap,
-        # since get_report_role_composition caches per report_code and this
-        # report was already summarized once at post time.
-        classes_map = {}
-        report_code = record.get("report_code")
-        if report_code:
-            try:
-                composition = await self.bot.wcl.get_report_role_composition(report_code)
-                classes_map = (composition or {}).get("classes", {})
-            except Exception:
-                log.warning("Role composition lookup failed while adding loot for %s", report_code, exc_info=True)
-
-        loot_lines = await self._build_loot_lines(resolved_loot, interaction.guild, classes_map)
-
-        record["loot_blocks"] = self._build_loot_blocks(loot_lines)
-        record["loot_rows"] = loot_rows
-        record["header_ctx"]["loot_count"] = len(resolved_loot)
-        record["header_ctx"]["loot_pending"] = False
-
-        page_views = self._render_pages(
-            record["pre_loot_blocks"], record["loot_blocks"], record["header_ctx"],
-            record.get("note"), record.get("media_link"), record.get("banner_url"),
-        )
-        ok = await self._reconcile_pages(interaction, last_message_id, record, page_views)
+        result = await self.set_loot(last_message_id, loot_rows, interaction.guild)
 
         try:
             await upload_message.delete()
         except (discord.NotFound, discord.Forbidden):
             pass
 
-        if ok:
-            await interaction.followup.send(f"Added {len(resolved_loot)} loot item(s) to the summary.", ephemeral=True)
+        await interaction.followup.send(
+            f"Added {result['count']} loot item(s) to the summary." if result["ok"] else result["error"],
+            ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

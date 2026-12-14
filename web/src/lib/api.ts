@@ -214,6 +214,8 @@ export type AuditKind =
   | "auction"
   | "rank_sync"
   | "name_tag"
+  | "raids"
+  | "attendance"
   | "audit"
   | "other";
 
@@ -1135,4 +1137,56 @@ export interface AttendanceOverview {
   unmatched: { name: string; raids: number }[];
   channel: boolean;
   roles_set: boolean;
+}
+
+// Raid summaries (webapi/raid_summaries_api.py).
+export interface RaidSummary {
+  id: string; // the summary's message ID in Discord
+  report_code: string;
+  merged_report_codes: string[];
+  raid: string | null;
+  date: string | null; // YYYY-MM-DD (or "a & b" for merged weeks)
+  clear: string | null;
+  killed: number | null;
+  attempted: number | null;
+  pulls: number | null;
+  duration: string | null;
+  loot_count: number;
+  loot_pending: boolean;
+  has_note: boolean;
+  media_link: string | null;
+  thread_name: string | null;
+  thread_url: string | null;
+  night: { id: string; label: string; kind: RaidKind; status: RaidStatus } | null;
+}
+
+export interface RaidSummaryLoot {
+  item_id: number;
+  name: string | null;
+  icon_url: string | null;
+  quality: number | null; // 0 poor ... 5 legendary
+  url: string | null;
+  character: string;
+  offspec: boolean;
+  date: string | null;
+}
+
+export interface RaidSummaryDetail extends RaidSummary {
+  note: string | null;
+  loot: RaidSummaryLoot[];
+}
+
+export interface RaidSummaryWaiting {
+  id: string; // raid night id
+  label: string;
+  kind: RaidKind;
+  date: string;
+  zone_name: string | null;
+  error: string | null;
+}
+
+export interface RaidSummaryList {
+  enabled: boolean;
+  summaries: RaidSummary[];
+  waiting: RaidSummaryWaiting[];
 }

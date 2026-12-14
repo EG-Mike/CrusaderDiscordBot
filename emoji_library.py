@@ -18,7 +18,7 @@ Where icons come from, in order:
      namespace in EMOJI_BLIZZARD_NAMESPACES (e.g. classic, then modern).
   2. Only if Blizzard has no record of it (e.g. a spell removed from the
      modern game) and EMOJI_WOWHEAD_FALLBACK is on: Wowhead's tooltip
-     service (name + icon name), for the EMOJI_WOWHEAD_DATA_ENV game version.
+     service (name + icon name), for the WOWHEAD_DATA_ENV game version.
 
 Used by the dashboard's Emoji page and editor emoji picker
 (webapi/emoji_api.py), and raid summaries'
@@ -39,6 +39,7 @@ import discord
 
 import config
 import db
+import wowhead
 
 log = logging.getLogger("wow-apply-bot.emoji_library")
 
@@ -47,8 +48,7 @@ KINDS = ("item", "spell")             # searchable on the Emoji page
 ICON_KINDS = KINDS + ("profession", "recipe")  # with a Blizzard icon (guild roster, crafting channel)
 SEARCH_LIMIT_PER_KIND = 12
 CACHE_SECONDS = 60
-WOWHEAD_TOOLTIP_URL = "https://nether.wowhead.com/tooltip/{kind}/{id}"
-WOWHEAD_ICON_URL = "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg"
+WOWHEAD_ICON_URL = wowhead.ICON_URL
 _BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                   "Chrome/124.0.0.0 Safari/537.36",
@@ -159,21 +159,11 @@ async def _from_blizzard(bot, kind: str, game_id: int) -> Optional[Resolved]:
 async def _from_wowhead(kind: str, game_id: int) -> Optional[Resolved]:
     if not getattr(config, "EMOJI_WOWHEAD_FALLBACK", True):
         return None
-    params = {}
-    data_env = getattr(config, "EMOJI_WOWHEAD_DATA_ENV", None)
-    if data_env:
-        params["dataEnv"] = str(data_env)
-    timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(trust_env=True, timeout=timeout) as http:
-        async with http.get(WOWHEAD_TOOLTIP_URL.format(kind=kind, id=game_id), params=params,
-                            headers=_BROWSER_HEADERS) as resp:
-            if resp.status != 200:
-                return None
-            data = await resp.json(content_type=None)
-    icon = (data.get("icon") or "").lower()
-    if not icon or not data.get("name"):
+    data = await wowhead.tooltip(kind, game_id)
+    if data is None or not data.get("icon"):
         return None
-    return Resolved(kind, game_id, data["name"], WOWHEAD_ICON_URL.format(icon=icon), None, icon, "wowhead")
+    icon = data["icon"]
+    return Resolved(kind, game_id, data["name"], wowhead.icon_url(icon), None, icon, "wowhead")
 
 
 async def resolve(bot, kind: str, game_id: int) -> Resolved:

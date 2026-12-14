@@ -596,9 +596,12 @@ CATALOG: Dict[str, Entry] = {
                  ("static-classic1x", "Classic Era"), ("static", "The modern game (retail)")]),
     "EMOJI_WOWHEAD_FALLBACK": Entry("icons", "Ask Wowhead when Blizzard can't help",
                                     "For items and spells Blizzard doesn't know, and for icon names."),
-    "EMOJI_WOWHEAD_DATA_ENV": Entry("icons", "Wowhead game version", "Which game Wowhead lookups are for.",
-                                    choices=[(1, "Modern game"), (4, "Classic Era"), (5, "TBC Classic")],
-                                    advanced=True),
+    "WOWHEAD_DATA_ENV": Entry("icons", "Wowhead game version",
+                              "Which game Wowhead lookups are for: names and icons of items and spells "
+                              "Blizzard doesn't have yet, such as new raid loot in raid summaries.",
+                              choices=[(16, "WoW Forever"), (1, "Modern game"), (4, "Classic Era"),
+                                       (5, "TBC Classic")],
+                              advanced=True),
 
     # --- Logging ----------------------------------------------------------------------------------------------
     "SYSTEM_LOG_LEVEL": Entry(

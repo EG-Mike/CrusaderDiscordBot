@@ -62,7 +62,7 @@ class SettingsTests(DatabaseTestCase):
 
     def test_validation(self):
         self.assertEqual(settings.validate("SERVER_REGION", "eu"), "eu")
-        self.assertEqual(settings.validate("EMOJI_WOWHEAD_DATA_ENV", 1), 1)
+        self.assertEqual(settings.validate("WOWHEAD_DATA_ENV", 16), 16)
         self.assertEqual(settings.validate("EMOJI_BLIZZARD_NAMESPACES", ["static-forever", "static"]),
                          ["static-forever", "static"])
         for key, value, message in [("SERVER_REGION", "mars", "pick one"), ("MAX_SCREENSHOTS", 12, "between 1 and 9"),
