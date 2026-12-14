@@ -1145,7 +1145,10 @@ export interface RaidSummary {
   report_code: string;
   merged_report_codes: string[];
   raid: string | null;
-  date: string | null; // YYYY-MM-DD (or "a & b" for merged weeks)
+  date: string | null; // YYYY-MM-DD: the (first) raid night
+  last_date: string | null; // the last night of a combined summary, else as date
+  /** The raid nights a combined summary was made of (empty for one night). */
+  nights: { report_code: string; date: string | null }[];
   clear: string | null;
   killed: number | null;
   attempted: number | null;
@@ -1174,6 +1177,8 @@ export interface RaidSummaryLoot {
 export interface RaidSummaryDetail extends RaidSummary {
   note: string | null;
   loot: RaidSummaryLoot[];
+  /** The Discord post shows item names that differ from the current lookup. */
+  discord_outdated: boolean;
 }
 
 export interface RaidSummaryWaiting {

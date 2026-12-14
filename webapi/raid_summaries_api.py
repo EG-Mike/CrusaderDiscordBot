@@ -9,6 +9,8 @@ finished raid nights still waiting for one.
   POST /api/raid-summaries/{id}/loot       {"text": Gargul export} replaces the loot;
                                            {"refresh": true} looks the item names up again
   PUT  /api/raid-summaries/{id}/note       {"note", "media_link"}
+  POST /api/raid-summaries/combine         {"ids": [...]} combines summaries of one raid
+                                           cleared over several nights into the earliest
 
 {id} is the ID of the summary's message with the buttons, as a string.
 Every change edits the summary in Discord through the cog's own
@@ -67,12 +69,16 @@ def _night_for(report_code: str) -> Optional[dict]:
 def _summary_row(cog, message_id: int, record: dict) -> dict:
     ctx = record.get("header_ctx") or {}
     code = record["report_code"]
+    dates = [d.strip() for d in (ctx.get("report_date") or "").split("&") if d.strip()]
     return {
         "id": str(message_id),
         "report_code": code,
         "merged_report_codes": record.get("merged_report_codes") or [],
         "raid": ctx.get("tier_name"),
-        "date": ctx.get("report_date"),
+        "date": dates[0] if dates else None,
+        "last_date": dates[-1] if dates else None,
+        "nights": [{"report_code": p.get("code"), "date": p.get("date") or None}
+                   for p in record.get("nights") or []],
         "clear": ctx.get("clear_label"),
         "killed": ctx.get("killed_count"),
         "attempted": ctx.get("attempted_count"),
@@ -127,8 +133,22 @@ async def _detail(cog, message_id: int) -> Optional[dict]:
             "quality": item.get("quality"), "url": item.get("wowhead_url"),
             "character": entry["character"], "offspec": bool(entry.get("offspec")), "date": entry.get("date"),
         })
-    row.update(note=record.get("note"), loot=loot)
+    row.update(note=record.get("note"), loot=loot, discord_outdated=_discord_outdated(record, loot))
     return row
+
+
+def _discord_outdated(record: dict, loot: list) -> bool:
+    """True when the loot drawn in Discord misses item names the lookup
+    knows now (e.g. a post made while new items were still "Item #id"):
+    the moderator can then update the post."""
+    drawn = "\n".join(str(block.get("content") or "") for block in record.get("loot_blocks") or []
+                      if isinstance(block, dict))
+    if not loot:
+        return False
+    if not drawn:
+        return True
+    return any(entry["name"] and not entry["name"].startswith("Item #") and entry["name"] not in drawn
+               for entry in loot)
 
 
 async def get_summary(request):
@@ -228,12 +248,52 @@ async def set_note(request):
     return json_response(await _detail(cog, message_id) or {})
 
 
+MAX_COMBINE = 10  # nights in one combined summary
+
+
+async def combine(request):
+    denied = forbidden_unless(request, LEVEL, WHAT)
+    if denied:
+        return denied
+    cog = _cog(request)
+    if cog is None:
+        return _switched_off()
+    try:
+        body = await read_json(request)
+        ids = body.get("ids")
+        if (not isinstance(ids, list) or not all(isinstance(i, str) and _ID_RE.match(i) for i in ids)):
+            raise BadRequest("Pick the summaries to combine.")
+        ids = list(dict.fromkeys(ids))
+        if len(ids) < 2:
+            raise BadRequest("Pick at least two summaries to combine.")
+        if len(ids) > MAX_COMBINE:
+            raise BadRequest(f"Combine at most {MAX_COMBINE} summaries at once.")
+        records = [cog.summary_record(int(i)) for i in ids]
+        if any(r is None for r in records):
+            return error("Unknown raid summary.", 404)
+        if len({(r.get("header_ctx") or {}).get("tier_name") for r in records}) != 1:
+            raise BadRequest("Only summaries of the same raid can be combined.")
+    except BadRequest as exc:
+        return error(str(exc), 400)
+    result = await cog.combine_summaries([int(i) for i in ids])
+    if not result["ok"]:
+        return error(result["error"] or "Couldn't combine the summaries.", 502)
+    codes = ", ".join(r["report_code"] for r in records)
+    raid = (records[0].get("header_ctx") or {}).get("tier_name") or "a raid"
+    audit(request, "raids", "raid_summary.combined",
+          f"Combined {len(ids)} raid summaries of {raid} into one ({codes})", target=records[0]["report_code"])
+    for i in ids:
+        await _changed(request, int(i))
+    return json_response(await _detail(cog, result["message_id"]) or {})
+
+
 async def _changed(request, message_id: int):
     await request.app[HUB_KEY].broadcast({"type": "raid_summaries.changed", "id": str(message_id)}, level=LEVEL)
 
 
 def register(app):
     app.router.add_get("/api/raid-summaries", list_summaries)
+    app.router.add_post("/api/raid-summaries/combine", combine)
     app.router.add_get("/api/raid-summaries/{id}", get_summary)
     app.router.add_post("/api/raid-summaries/{id}/loot", set_loot)
     app.router.add_put("/api/raid-summaries/{id}/note", set_note)

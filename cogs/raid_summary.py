@@ -182,7 +182,7 @@ import gargul_loot
 import forum_tags
 import raid_nights
 import raids
-from wcl_client import extract_report_code as _extract_report_code, report_url
+from wcl_client import extract_report_code as _extract_report_code, report_url, split_ref as wcl_split_ref
 from storage import ApplicationStore
 from permissions import member_is_moderator
 
@@ -2194,6 +2194,10 @@ class RaidSummaryCog(commands.Cog):
             "killed_count": killed_count, "attempted_count": attempted_count, "total_pulls": total_pulls,
             "loot_count": len(resolved_loot), "loot_pending": not loot_rows,
             "duration_line": duration_line, "clear_time_lines": clear_time_lines,
+            # Which bosses died / were pulled, so combined nights count each boss once.
+            "killed_ids": [int(e) for e in tier_data["bosses"].values()
+                           if any(f["kill"] for f in fights_by_encounter.get(e) or [])],
+            "attempted_ids": [int(e) for e in tier_data["bosses"].values() if fights_by_encounter.get(e)],
         }
 
         pre_loot_blocks = [self._text_block(self._build_links_block(report_code))]
@@ -2721,7 +2725,7 @@ class RaidSummaryCog(commands.Cog):
 
         Kill/clear-time/parse/uptime/tier-stat records ARE recommitted here
         (see _commit_record_updates) - deliberately different from
-        _reconstruct_merged_post's week-merge, which reuses each report's
+        combining nights (_combine), which reuses each report's
         OWN already-earned badges to avoid comparing a kill to itself. Here
         there's only ever one post's worth of data being corrected, and if
         the original post's badges were wrong (e.g. missed a "First kill!"
@@ -2787,6 +2791,13 @@ class RaidSummaryCog(commands.Cog):
         every reply from here on is a followup.
         """
         report_code = record["report_code"]
+        if record.get("nights"):
+            await interaction.followup.send(
+                "This summary combines several raid nights; regenerating would leave only the first. "
+                "Change its loot, note or media link on the dashboard's Raid summaries page instead.",
+                ephemeral=True,
+            )
+            return
         try:
             tier_data = self._resolve_tier(record["header_ctx"]["tier_name"])
         except ValueError:
@@ -2866,41 +2877,48 @@ class RaidSummaryCog(commands.Cog):
             return
 
         tier_data = self._resolve_tier(tier)
-        on_record = set(self.get_tier_reports(tier_data["name"], raid_type=None))
-        missing = [c for c in codes if c not in on_record]
+        found = [self._find_post_for_code(c, tier_data) for c in codes]
+        missing = [c for c, f in zip(codes, found) if f is None]
+        if not reconstruct_post:
+            on_record = set(self.get_tier_reports(tier_data["name"], raid_type=None))
+            missing = [c for c in codes if c not in on_record]
         if missing:
             await interaction.response.send_message(
-                f"These aren't on record for **{tier_data['name']}** (post/import them first): "
+                f"These have no raid summary of **{tier_data['name']}** (post them first): "
                 + ", ".join(f"`{c}`" for c in missing),
                 ephemeral=True,
             )
             return
 
         await interaction.response.defer(ephemeral=True, thinking=True)
-        self.merge_tier_reports(tier_data["name"], codes)
+        if not reconstruct_post:
+            self.merge_tier_reports(tier_data["name"], codes)
+            await interaction.followup.send(
+                f"✅ Counted {len(codes)} reports as one raid week for **{tier_data['name']}** in the tier recap.",
+                ephemeral=True)
+            return
 
-        lines = [
-            f"✅ Merged {len(codes)} reports into one raid week for **{tier_data['name']}**: "
-            + ", ".join(f"`{c}`" for c in codes)
-        ]
-        if reconstruct_post:
-            result = await self._reconstruct_merged_post(interaction, codes, tier_data)
-            if result["ok"]:
-                deleted_note = (
-                    f"deleted the now-redundant thread(s): {', '.join(result['deleted'])}."
-                    if result["deleted"] else "no other thread needed deleting."
-                )
-                lines.append(f"🧵 Consolidated into {result['survivor_thread'].mention} - {deleted_note}")
-            else:
-                lines.append(
-                    f"⚠️ Couldn't consolidate the #raid-summary posts: {result['error']} "
-                    f"(the week-numbering/tier-recap merge above still went through)."
-                )
-        lines.append(
-            "\nRun `/tier-recap` again (🔄 Regenerate if a draft already exists) to see the corrected week "
-            "numbering and combined raid-night duration."
-        )
-        await interaction.followup.send("\n".join(lines), ephemeral=True)
+        result = await self.combine_summaries([f[0] for f in found])
+        if not result["ok"]:
+            await interaction.followup.send(f"⚠️ Couldn't combine the summaries: {result['error']}", ephemeral=True)
+            return
+        deleted_note = (f"deleted the other thread(s): {', '.join(result['deleted'])}."
+                        if result["deleted"] else "no other thread needed deleting.")
+        await interaction.followup.send(
+            f"✅ Combined {result['nights']} raid nights into one summary: {result['thread_url'] or 'the earliest thread'} - "
+            f"{deleted_note}\nRun `/tier-recap` again to see the corrected week numbering.",
+            ephemeral=True)
+
+    def _find_post_for_code(self, code: str, tier_data: Optional[dict] = None):
+        """(message_id, record) of the newest summary of a log: by its exact
+        report code or part reference, else the log's part of this raid."""
+        found = self._find_post_record(code)
+        if found is not None:
+            return found
+        posts = [(mid, rec) for mid, rec in self.posted_summaries()
+                 if wcl_split_ref(rec["report_code"])[0] == code
+                 and (tier_data is None or (rec.get("header_ctx") or {}).get("tier_name") == tier_data["name"])]
+        return posts[0] if len(posts) == 1 else None
 
     def _find_post_record(self, report_code: str):
         """
@@ -2994,127 +3012,183 @@ class RaidSummaryCog(commands.Cog):
         entries = sorted(by_report_code.values(), key=lambda e: e["report_date"], reverse=True)
         return entries[:limit]
 
-    async def _reconstruct_merged_post(self, interaction: discord.Interaction, codes: list, tier_data: dict) -> dict:
-        """
-        Consolidates 2+ already-posted #raid-summary threads (for reports
-        just folded into one raid week by merge_tier_reports) into ONE
-        thread - otherwise the forum keeps a stray extra post per merged
-        report, out of week order (the forum's own list is sorted by post
-        date, not raid date). Keeps the EARLIEST report's thread (edited
-        in place via _reconcile_pages, so its existing replies/reactions
-        survive) with each later report's own content appended after it,
-        then deletes the later report(s)' thread(s) entirely.
+    # --- combining raid nights into one summary ----------------------------
 
-        Deliberately reuses each report's own ALREADY-COMPUTED
-        pre_loot_blocks/header_ctx (persisted at post time by
-        _assemble_and_post_summary) instead of recomputing anything from
-        WCL data. Several sections - boss kill lines, clear-time lines -
-        show a 🆕/⚡ "new record" badge that's a DELTA against the tracked
-        record AT POST TIME; that record has since been overwritten to
-        equal that same kill, so recomputing now would compare each kill
-        to itself (delta always 0) and silently turn a real "First kill!"/
-        "Fastest kill!" into a misleading "Tied our fastest!". Reusing the
-        frozen blocks each report already earned avoids that entirely -
-        confirmed with the moderator: keep each report's own already-
-        earned badges as-is, don't re-litigate them against the merged
-        whole. Loot is deliberately dropped from the merged post (not
-        carried over from either original post) - also confirmed with
-        the moderator, who'll re-add loot via the 🎁 Add/Update Loot
-        button going forward.
+    async def combine_summaries(self, message_ids: list) -> dict:
+        """Combines 2+ posted summaries of one raid (a raid cleared over
+        several nights) into the earliest one's thread; see _combine."""
+        async with self._change_lock:
+            return await self._combine(message_ids)
 
-        Returns {"ok": True, "survivor_thread", "deleted": [thread names]}
-        or {"ok": False, "error": "..."} - a missing stored record (one of
-        these reports predates this feature, or was never posted through
-        this bot) is reported as a soft failure so the caller can still
-        keep the tier-recap week-merge even when this half can't run.
+    def _night_parts(self, record: dict, tier_data: Optional[dict]) -> list:
+        """The raid nights a summary holds: its own, or those it was combined from."""
+        if record.get("nights"):
+            return [dict(part) for part in record["nights"]]
+        ctx = record.get("header_ctx") or {}
+        killed, attempted = ctx.get("killed_ids"), ctx.get("attempted_ids")
+        if killed is None:  # posted before the ids were kept: the raid night's bosses
+            night_id = raid_nights.night_of_ref(record["report_code"])
+            night = raid_nights.get(night_id) if night_id is not None else None
+            if night is not None:
+                wanted = {int(e) for e in tier_data["bosses"].values()} if tier_data else None
+                bosses = [b for b in raid_nights.bosses(night) if wanted is None or int(b["id"]) in wanted]
+                killed = [int(b["id"]) for b in bosses if b["kills"]]
+                attempted = [int(b["id"]) for b in bosses if b["pulls"]]
+        return [{
+            "code": record["report_code"],
+            "date": ctx.get("report_date") or "",
+            "duration_line": ctx.get("duration_line") or "",
+            "pre_loot_blocks": record.get("pre_loot_blocks") or [],
+            "killed_ids": killed, "attempted_ids": attempted,
+            "killed_count": ctx.get("killed_count") or 0,
+            "attempted_count": ctx.get("attempted_count") or 0,
+            "total_pulls": ctx.get("total_pulls") or 0,
+            "clear_time_lines": ctx.get("clear_time_lines") or [],
+        }]
+
+    async def _combine(self, message_ids: list) -> dict:
         """
+        Keeps the EARLIEST summary's thread (edited in place, so its replies
+        and reactions stay) with every night's own section under a "Night N"
+        heading, and deletes the other threads. Each night keeps the badges
+        it earned when it was posted (recomputing would compare each kill to
+        itself). Bosses killed on more than one night count once, so the
+        summary shows a full clear when the nights together killed every
+        boss. The loot of all nights is joined; the note and media link of
+        the first that has one are kept. A combined summary can be combined
+        again with a later night. The logs count as one raid week in the
+        tier recap, and their raid nights link to the combined summary.
+        Returns {"ok", "error", "message_id", "thread_url", "deleted", "nights"}.
+        """
+        def failed(error: str) -> dict:
+            return {"ok": False, "error": error, "message_id": None, "thread_url": None, "deleted": [], "nights": 0}
+
+        ids = list(dict.fromkeys(int(m) for m in message_ids))
+        if len(ids) < 2:
+            return failed("Pick at least two summaries to combine.")
         entries = []
-        for code in codes:
-            found = self._find_post_record(code)
-            if found is None:
-                return {"ok": False, "error": f"no saved /raidsummary post found for `{code}`"}
-            message_id, record = found
-            entries.append({"code": code, "message_id": message_id, "record": record})
+        for message_id in ids:
+            record = self.summary_record(message_id)
+            if record is None:
+                return failed("One of these summaries no longer exists.")
+            entries.append({"message_id": message_id, "record": record})
+        tier_names = {(e["record"].get("header_ctx") or {}).get("tier_name") for e in entries}
+        if len(tier_names) != 1:
+            return failed("Only summaries of the same raid can be combined.")
+        tier_name = tier_names.pop()
+        try:
+            tier_data = self._resolve_tier(tier_name)
+        except ValueError:
+            tier_data = None  # an older raid: no boss list, counts as posted
 
-        # Chronological order (report_date is already 'YYYY-MM-DD' on every
-        # stored header_ctx) - the EARLIEST report's thread survives.
-        entries.sort(key=lambda e: e["record"]["header_ctx"].get("report_date") or "")
-        survivor = entries[0]
-        others = entries[1:]
+        entries.sort(key=lambda e: ((e["record"].get("header_ctx") or {}).get("report_date") or "", e["message_id"]))
+        survivor, others = entries[0], entries[1:]
+        parts, seen = [], set()
+        for e in entries:
+            for part in self._night_parts(e["record"], tier_data):
+                if part["code"] not in seen:
+                    seen.add(part["code"])
+                    parts.append(part)
+        parts.sort(key=lambda p: p["date"])
 
-        total_tier_bosses = len(tier_data["bosses"])
-        merged_killed = sum(e["record"]["header_ctx"]["killed_count"] for e in entries)
-        merged_attempted = sum(e["record"]["header_ctx"]["attempted_count"] for e in entries)
-        merged_pulls = sum(e["record"]["header_ctx"]["total_pulls"] for e in entries)
-        merged_clear_time_lines = [
-            line for e in entries for line in (e["record"]["header_ctx"].get("clear_time_lines") or [])
-        ]
-        merged_dates = " & ".join(e["record"]["header_ctx"].get("report_date") or "?" for e in entries)
+        total_bosses = len(tier_data["bosses"]) if tier_data else None
+        if all(p["killed_ids"] is not None for p in parts):
+            killed = len({i for p in parts for i in p["killed_ids"]})
+            attempted = len({i for p in parts for i in (p["attempted_ids"] or p["killed_ids"])})
+        else:
+            killed = sum(p["killed_count"] for p in parts)
+            attempted = sum(p["attempted_count"] for p in parts)
+            if total_bosses:
+                killed, attempted = min(killed, total_bosses), min(attempted, total_bosses)
+        full_clear = bool(total_bosses) and killed >= total_bosses
+        dates = [p["date"] or "?" for p in parts]
 
-        merged_header_ctx = {
-            "clear_label": "Full Clear!" if merged_killed == total_tier_bosses else "Progress Raid",
-            "tier_name": survivor["record"]["header_ctx"]["tier_name"],
-            "report_date": merged_dates,
-            "killed_count": merged_killed,
-            "attempted_count": merged_attempted,
-            "total_pulls": merged_pulls,
+        pre_loot_blocks = []
+        for i, part in enumerate(parts, start=1):
+            heading = f"### 🌙 Night {i} — {part['date'] or '?'}"
+            if part["duration_line"]:
+                heading += f"\n{part['duration_line']}"
+            pre_loot_blocks.append(self._text_block(heading))
+            pre_loot_blocks.extend(part["pre_loot_blocks"])
+
+        loot_rows = [row for e in entries for row in (e["record"].get("loot_rows") or [])]
+        record = dict(survivor["record"])
+        record["header_ctx"] = {
+            "clear_label": "Full Clear!" if full_clear else "Progress Raid",
+            "tier_name": tier_name,
+            "report_date": " & ".join(dates),
+            "killed_count": killed,
+            "attempted_count": attempted,
+            "total_pulls": sum(p["total_pulls"] for p in parts),
             "loot_count": 0,
-            "loot_pending": False,
-            "duration_line": "",  # each night's own duration is shown inline below instead
-            "clear_time_lines": merged_clear_time_lines,
+            "loot_pending": not loot_rows,
+            "duration_line": "",  # each night's own duration is under its heading
+            "clear_time_lines": [line for p in parts for line in p["clear_time_lines"]],
         }
+        record["pre_loot_blocks"] = pre_loot_blocks
+        record["loot_blocks"] = []
+        record["loot_rows"] = loot_rows
+        record["note"] = next((e["record"].get("note") for e in entries if e["record"].get("note")), None)
+        record["media_link"] = next((e["record"].get("media_link") for e in entries if e["record"].get("media_link")), None)
+        record["nights"] = parts
+        record["merged_report_codes"] = [p["code"] for p in parts]
 
-        merged_pre_loot_blocks = []
-        for i, e in enumerate(entries, start=1):
-            date = e["record"]["header_ctx"].get("report_date") or "?"
-            night_duration = e["record"]["header_ctx"].get("duration_line") or ""
-            header_text = f"### 🌙 Night {i} — {date}"
-            if night_duration:
-                header_text += f"\n{night_duration}"
-            merged_pre_loot_blocks.append(self._text_block(header_text))
-            merged_pre_loot_blocks.extend(e["record"]["pre_loot_blocks"])
+        thread = self.bot.get_channel(record["thread_id"])
+        guild = getattr(thread, "guild", None) or (self.bot.guilds[0] if self.bot.guilds else None)
+        if loot_rows:
+            resolved = await self._resolve_loot(loot_rows)
+            classes_map = {}
+            for part in parts:
+                try:
+                    composition = await self.bot.wcl.get_report_role_composition(part["code"])
+                    classes_map.update((composition or {}).get("classes", {}))
+                except Exception:
+                    log.warning("Role composition lookup failed while combining %s", part["code"], exc_info=True)
+            record["loot_blocks"] = self._build_loot_blocks(await self._build_loot_lines(resolved, guild, classes_map))
+            record["header_ctx"]["loot_count"] = len(resolved)
 
-        merged_note = " / ".join(n for n in (e["record"].get("note") for e in entries) if n) or None
-        merged_media_link = next((e["record"].get("media_link") for e in entries if e["record"].get("media_link")), None)
-
-        merged_record = dict(survivor["record"])
-        merged_record["pre_loot_blocks"] = merged_pre_loot_blocks
-        merged_record["loot_blocks"] = []
-        merged_record["header_ctx"] = merged_header_ctx
-        merged_record["note"] = merged_note
-        merged_record["media_link"] = merged_media_link
-        merged_record["merged_report_codes"] = [e["code"] for e in entries]
-
-        page_views = self._render_pages(
-            merged_pre_loot_blocks, [], merged_header_ctx, merged_note, merged_media_link,
-            merged_record.get("banner_url"),
-        )
-        error = await self._reconcile_pages(survivor["message_id"], merged_record, page_views)
+        error = await self._redraw(survivor["message_id"], record)
         if error:
-            return {"ok": False, "error": error}
+            return failed(error)
+        message_id = next((mid for mid, rec in self.posted_summaries() if rec["thread_id"] == record["thread_id"]),
+                          survivor["message_id"])
 
         try:
-            thread = self.bot.get_channel(merged_record["thread_id"]) or await self.bot.fetch_channel(merged_record["thread_id"])
-        except (discord.NotFound, discord.Forbidden):
-            return {"ok": False, "error": "surviving thread's content was updated, but it couldn't be re-fetched to finish up"}
+            thread = thread or await self.bot.fetch_channel(record["thread_id"])
+            edit = {"name": f"{tier_name} — {' & '.join(dates)}"[:100]}
+            if tier_data is not None and isinstance(getattr(thread, "parent", None), discord.ForumChannel):
+                raid_type = next((r.get("raid_type") for r in self.get_tier_report_entries(tier_name, raid_type=None)
+                                  if r["code"] == record["report_code"]), None) or "main"
+                tags, _missing = await self._summary_tags(thread.parent, tier_data,
+                                                          "full_clear" if full_clear else "progress", raid_type)
+                if tags:
+                    edit["applied_tags"] = tags
+            await thread.edit(**edit)
+        except Exception:
+            log.warning("Couldn't rename or re-tag the combined raid summary thread", exc_info=True)
 
-        try:
-            new_name = f"{tier_data['name']} — Week (merged) — {merged_dates}"
-            await thread.edit(name=new_name[:100])
-        except (discord.Forbidden, discord.HTTPException):
-            pass  # cosmetic - the content merge above already succeeded, a rename failure shouldn't undo that
-
-        deleted_names = []
+        deleted = []
         for e in others:
+            if e["record"]["thread_id"] == record["thread_id"]:
+                continue
             self.store.delete(e["message_id"])
             try:
-                other_thread = self.bot.get_channel(e["record"]["thread_id"]) or await self.bot.fetch_channel(e["record"]["thread_id"])
-                deleted_names.append(other_thread.name)
-                await other_thread.delete()
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
+                other = self.bot.get_channel(e["record"]["thread_id"]) or await self.bot.fetch_channel(e["record"]["thread_id"])
+                deleted.append(other.name)
+                await other.delete()
+            except Exception:
+                log.warning("Couldn't delete the raid summary thread %s after combining", e["record"]["thread_id"],
+                            exc_info=True)
 
-        return {"ok": True, "survivor_thread": thread, "deleted": deleted_names}
+        codes = [p["code"] for p in parts]
+        self.merge_tier_reports(tier_name, [c for c in codes if c in set(self.get_tier_reports(tier_name, raid_type=None))])
+        url = self.thread_url(record["thread_id"])
+        for code in codes:
+            night_id = raid_nights.night_of_ref(code)
+            if night_id is not None and url:
+                raid_nights.set_summary(night_id, url=url)
+        return {"ok": True, "error": None, "message_id": message_id, "thread_url": url,
+                "deleted": deleted, "nights": len(parts)}
 
     # --- editing / adding loot later ----------------------------------------
 
