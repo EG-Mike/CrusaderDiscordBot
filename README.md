@@ -311,9 +311,14 @@ Every poll carries the footer from `config.POLL_FOOTER`.
 10. The dashboard's **Raid summaries** page (moderators) lists the posted
     summaries and the finished main/alt raids still waiting for one (post
     it from there). Per summary: its loot (item names, icons, links, per
-    player), "Add/Replace loot" (upload or paste the Gargul export), "Look
-    up names" (after an item had no name), and the note and media link.
-    Every change edits the summary in Discord, as its own buttons do.
+    player), "Add/Replace loot" (upload or paste the Gargul export),
+    "Update Discord post" (after an item had no name; the page says when
+    the post is behind), and the note and media link. "Combine nights"
+    joins the summaries of a raid cleared over several nights into the
+    earliest one's thread (a section per night, each boss counted once,
+    every night's loot kept, the other threads deleted); a combined summary
+    can take a later night too. Every change edits the summary in Discord,
+    as its own buttons do. Attendance still counts each night on its own.
 11. The **Records** page (moderators) shows what the summaries keep, per
     raid: the fastest full clear, each boss's first and fastest kill, every
     character's best parse per boss, the raid records (most damage,
@@ -355,7 +360,7 @@ Every poll carries the footer from `config.POLL_FOOTER`.
 | `/raidsummary-refresh-cache <tier>` | Re-fetch every already-imported report for a tier from WCL, e.g. after changing `config.EXCLUDED_ENCOUNTER_IDS`. Never touches an already-posted summary message. |
 | `/raidsummary-refresh-report <report>` | Force-refetch ONE report from WCL before posting/regenerating its summary, without waiting for the next full cache refresh. |
 | `/raidsummary-regenerate [report]` | Rebuild an already-posted summary's entire content from fresh WCL/Wowhead data, in place. |
-| `/raidsummary-merge-weeks <tier> <reports>` | Fold two or more already-imported reports into one raid week for `/tier-recap`'s stats, optionally consolidating their separate summary posts into one thread. |
+| `/raidsummary-merge-weeks <tier> <reports>` | Combine the summaries of a raid cleared over several nights into one thread (as "Combine nights" on the Raid summaries page), counted as one raid week in `/tier-recap`; with `reconstruct_post: False` only the week counting. |
 | `/tier-recap <tier>` | Draft an end-of-tier stats recap (medals, records, most-improved, etc.) in the sandbox channel, same draft/Edit/Publish flow as `/announce` - built entirely from data already cached by past `/raidsummary` posts, no new WCL calls. |
 
 Managing the bot (emoji, the audit log, editing published announcements,

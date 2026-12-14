@@ -3,8 +3,8 @@
 // media link, and the finished main/alt raids still waiting for one. Every
 // change here edits the summary in Discord, as its own buttons do.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, ExternalLink, Gift, RefreshCw, Save, ScrollText, Send, Swords, Upload } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Combine, ExternalLink, Gift, RefreshCw, Save, ScrollText, Send, Swords, Upload } from "lucide-react";
 import {
   ApiError,
   api,
@@ -75,7 +75,7 @@ function SummaryRow({ summary, active }: { summary: RaidSummary; active: boolean
         <div className="mt-0.5 truncate text-2xs text-faint">
           {summary.killed ?? 0} boss{summary.killed === 1 ? "" : "es"} ·{" "}
           {summary.loot_pending ? <span className="text-gold">no loot yet</span> : `${summary.loot_count} loot`}
-          {summary.merged_report_codes.length > 0 && " · merged week"}
+          {summary.nights.length > 1 && ` · ${summary.nights.length} nights`}
         </div>
       </div>
     </Link>
@@ -221,6 +221,110 @@ function LootDialog({ open, onClose, summaryId, onSaved, replacing }: {
         placeholder="dateTime,character,itemID,offspec,id"
         className="input font-mono text-2xs"
       />
+      {problem && <p className="mt-2 text-xs text-crimson">{problem}</p>}
+    </Dialog>
+  );
+}
+
+function nightsText(s: RaidSummary) {
+  if (s.nights.length > 1) return `${s.nights.length} nights, ${day(s.date).date} – ${day(s.last_date).date}`;
+  const d = day(s.date);
+  return `${d.weekday} ${d.date}`.trim();
+}
+
+function CombineDialog({ open, onClose, detail, candidates }: {
+  open: boolean;
+  onClose: () => void;
+  detail: RaidSummaryDetail;
+  candidates: RaidSummary[];
+}) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setPicked(new Set());
+      setProblem(null);
+    }
+  }, [open]);
+
+  const all = [detail, ...candidates.filter((c) => picked.has(c.id))].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
+  const keeper = all[0];
+
+  function toggle(id: string) {
+    setPicked((p) => {
+      const next = new Set(p);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  async function combine() {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const d = await api.post<RaidSummaryDetail>("/api/raid-summaries/combine", { ids: [detail.id, ...picked] });
+      toast("ok", "Raid nights combined into one summary in Discord.");
+      onClose();
+      navigate(`/raid-summaries/${d.id}`);
+    } catch (e) {
+      setProblem(message(e, "Couldn't combine the summaries"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      busy={busy}
+      title="Combine raid nights"
+      actions={
+        <>
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" icon={<Combine className="h-3.5 w-3.5" />} loading={busy} disabled={picked.size === 0} onClick={combine}>
+            Combine {picked.size + 1} summaries
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-xs text-muted">
+        For a raid cleared over several nights. Pick the other nights of this {detail.raid ?? "raid"}. They become one
+        summary in the earliest night's thread, with a section per night; bosses killed on more than one night count once.
+      </p>
+      {candidates.length === 0 ? (
+        <p className="rounded-lg border border-line px-3 py-4 text-center text-xs text-faint">
+          There are no other summaries of {detail.raid ?? "this raid"} to combine with.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line rounded-lg border border-line">
+          {candidates.map((c) => (
+            <li key={c.id}>
+              <label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-raised/40">
+                <input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c.id)} className="h-4 w-4 accent-gold" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                    {nightsText(c)} <ClearBadge clear={c.clear} />
+                  </span>
+                  <span className="block text-2xs text-faint">
+                    {c.killed ?? 0} boss{c.killed === 1 ? "" : "es"} · {c.loot_count} loot · log {c.report_code}
+                  </span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      {picked.size > 0 && (
+        <p className="mt-3 rounded-lg border border-gold/30 bg-gold/5 px-3 py-2 text-2xs text-gold">
+          Kept: the thread of {nightsText(keeper)}. The other {picked.size === 1 ? "thread is" : `${picked.size} threads are`} deleted
+          in Discord, with any replies in {picked.size === 1 ? "it" : "them"}. The loot of every night is kept. This can't be undone.
+        </p>
+      )}
       {problem && <p className="mt-2 text-xs text-crimson">{problem}</p>}
     </Dialog>
   );
@@ -419,8 +523,9 @@ function LootItem({ loot }: { loot: RaidSummaryDetail["loot"][number] }) {
   );
 }
 
-function SummaryDetail({ id, onChanged }: { id: string; onChanged: () => void }) {
+function SummaryDetail({ id, onChanged, summaries }: { id: string; onChanged: () => void; summaries: RaidSummary[] }) {
   const [detail, setDetail] = useState<RaidSummaryDetail | null>(null);
+  const [combining, setCombining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -450,6 +555,7 @@ function SummaryDetail({ id, onChanged }: { id: string; onChanged: () => void })
   }
   if (!detail) return <Skeleton className="h-96" />;
   const players = new Set(detail.loot.map((l) => l.character).filter(isPlayer)).size;
+  const sameRaid = summaries.filter((s) => s.id !== detail.id && s.raid === detail.raid);
   return (
     <div className="min-w-0 space-y-4">
       <section className="card">
@@ -463,11 +569,20 @@ function SummaryDetail({ id, onChanged }: { id: string; onChanged: () => void })
               <ClearBadge clear={detail.clear} />
             </div>
             <p className="text-2xs text-faint">
-              {detail.thread_name ?? detail.date} · log {detail.report_code}
-              {detail.merged_report_codes.length > 0 && ` (merged: ${detail.merged_report_codes.join(", ")})`}
+              {detail.thread_name ?? detail.date} ·{" "}
+              {detail.merged_report_codes.length > 1 ? `logs ${detail.merged_report_codes.join(", ")}` : `log ${detail.report_code}`}
             </p>
+            {detail.nights.length > 1 && (
+              <p className="mt-1 text-2xs text-muted">
+                Combined from {detail.nights.length} raid nights: {detail.nights.map((n) => day(n.date).date).join(", ")}
+              </p>
+            )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex basis-full flex-wrap gap-2 sm:basis-auto">
+            <Button size="sm" icon={<Combine className="h-3.5 w-3.5" />} onClick={() => setCombining(true)}
+              title="Join the summaries of a raid cleared over several nights into one">
+              Combine nights
+            </Button>
             {detail.night && (
               <Link to={`/raids/${detail.night.id}`} className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-raised/60 px-2.5 text-xs font-medium transition hover:border-faint">
                 <Swords className="h-3.5 w-3.5" /> Raid night
@@ -490,6 +605,7 @@ function SummaryDetail({ id, onChanged }: { id: string; onChanged: () => void })
       </div>
       <LootCard detail={detail} onSaved={saved} />
       <NoteCard detail={detail} onSaved={saved} />
+      <CombineDialog open={combining} onClose={() => setCombining(false)} detail={detail} candidates={sameRaid} />
     </div>
   );
 }
@@ -523,7 +639,7 @@ export default function RaidSummariesPage() {
       <SectionHeader
         eyebrow="Raids"
         title="Raid summaries"
-        description="The summaries in the raid-summary forum: add or replace their loot, and edit their note and media link."
+        description="The summaries in the raid-summary forum: add or replace their loot, edit their note and media link, and combine the nights of a raid cleared over several."
       />
       {error ? (
         <div className="card">
@@ -558,7 +674,7 @@ export default function RaidSummariesPage() {
               )}
             </section>
             {id !== undefined ? (
-              <SummaryDetail key={id} id={id} onChanged={load} />
+              <SummaryDetail key={id} id={id} onChanged={load} summaries={list.summaries} />
             ) : (
               <div className="card hidden self-start lg:block">
                 <EmptyState icon={<ScrollText className="h-6 w-6" />} title="Pick a raid summary">

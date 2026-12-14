@@ -72,6 +72,95 @@ class CogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.cog.set_note(900, "x", None), {"ok": False, "error": "The thread is gone."})
 
 
+def night_record(code, date, killed, attempted, loot=None, thread=555, **extra):
+    rec = record(code, loot_rows=loot)
+    rec["thread_id"] = thread
+    rec["pre_loot_blocks"] = [{"content": f"**Boss-by-boss** {code}", "chars": 20, "units": 2}]
+    rec["header_ctx"].update(report_date=date, killed_count=len(killed), attempted_count=len(attempted),
+                             total_pulls=len(attempted) + 2, clear_label="Progress Raid",
+                             killed_ids=killed, attempted_ids=attempted, duration_line=f"⏱️ {date}")
+    rec.update(extra)
+    return rec
+
+
+class CombineTests(unittest.IsolatedAsyncioTestCase):
+    """A raid cleared over several nights, combined into one summary."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.cog = summary_cog(os.path.join(self.dir.name, "store.json"))
+        self.cog._reconcile_pages = mock.AsyncMock(side_effect=lambda mid, rec, pages: self.cog.store.set(mid, **rec))
+        self.threads = {}
+
+        async def fetch_channel(thread_id):
+            thread = self.threads.setdefault(thread_id, SimpleNamespace(
+                name=f"thread {thread_id}", parent=None, edit=mock.AsyncMock(), delete=mock.AsyncMock()))
+            return thread
+        self.cog.bot.fetch_channel = fetch_channel
+        tier = {"name": "Hyjal", "bosses": {"A": 1, "B": 2, "C": 3}}
+        self.cog._resolve_tier = lambda name: tier
+        loot = [{"item_id": 278508, "character": "Eggmike", "offspec": False, "date": "x", "gargul_id": "a"}]
+        self.cog.store.set(900, **night_record("NIGHTTWO", "2026-12-13", [2, 3], [2, 3], loot=loot, thread=556))
+        self.cog.store.set(800, **night_record("NIGHTONE", "2026-12-06", [1, 2], [1, 2, 3], note="Night one",
+                                               thread=555))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    async def test_combines_into_the_earliest_and_counts_each_boss_once(self):
+        with mock.patch("raid_nights.night_of_ref", return_value=None):
+            result = await self.cog.combine_summaries([900, 800])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["message_id"], result["nights"], result["deleted"]), (800, 2, ["thread 556"]))
+        self.assertIsNone(self.cog.summary_record(900))          # the later thread is gone
+        self.threads[556].delete.assert_awaited()
+        combined = self.cog.summary_record(800)
+        ctx = combined["header_ctx"]
+        self.assertEqual((ctx["killed_count"], ctx["attempted_count"], ctx["clear_label"]), (3, 3, "Full Clear!"))
+        self.assertEqual(ctx["report_date"], "2026-12-06 & 2026-12-13")
+        self.assertEqual(combined["merged_report_codes"], ["NIGHTONE", "NIGHTTWO"])
+        texts = [b["content"] for b in combined["pre_loot_blocks"]]
+        self.assertTrue(texts[0].startswith("### 🌙 Night 1 — 2026-12-06"))
+        self.assertIn("**Boss-by-boss** NIGHTTWO", texts)
+        self.assertEqual(len(combined["loot_rows"]), 1)             # the loot is kept
+        self.assertEqual(combined["note"], "Night one")
+        self.threads[555].edit.assert_awaited()                   # renamed
+
+    async def test_a_combined_summary_takes_a_later_night_without_nesting(self):
+        with mock.patch("raid_nights.night_of_ref", return_value=None):
+            await self.cog.combine_summaries([900, 800])
+            self.cog.store.set(700, **night_record("NIGHTTHREE", "2026-12-20", [], [1], thread=557))
+            result = await self.cog.combine_summaries([800, 700])
+        self.assertTrue(result["ok"], result)
+        combined = self.cog.summary_record(800)
+        headings = [b["content"].split("\n")[0] for b in combined["pre_loot_blocks"] if b["content"].startswith("###")]
+        self.assertEqual(headings, ["### 🌙 Night 1 — 2026-12-06", "### 🌙 Night 2 — 2026-12-13",
+                                    "### 🌙 Night 3 — 2026-12-20"])
+        self.assertEqual(combined["header_ctx"]["killed_count"], 3)
+
+    async def test_refuses_other_raids_and_single_summaries(self):
+        other = night_record("KARA", "2026-12-07", [1], [1], thread=558)
+        other["header_ctx"]["tier_name"] = "Karazhan"
+        self.cog.store.set(600, **other)
+        self.assertFalse((await self.cog.combine_summaries([800, 600]))["ok"])
+        self.assertFalse((await self.cog.combine_summaries([800]))["ok"])
+        self.assertFalse((await self.cog.combine_summaries([800, 1]))["ok"])
+        self.assertIsNotNone(self.cog.summary_record(600))
+
+    async def test_older_posts_take_the_bosses_from_their_raid_nights(self):
+        old = night_record("OLDNIGHT", "2026-12-01", [], [])
+        del old["header_ctx"]["killed_ids"], old["header_ctx"]["attempted_ids"]
+        bosses = [{"id": 1, "kills": 1, "pulls": 2}, {"id": 3, "kills": 0, "pulls": 4}, {"id": 99, "kills": 1, "pulls": 1}]
+        with mock.patch("raid_nights.night_of_ref", return_value=None):
+            parts = self.cog._night_parts(old, self.cog._resolve_tier("Hyjal"))
+        self.assertIsNone(parts[0]["killed_ids"])
+        with mock.patch("raid_nights.night_of_ref", return_value=4), \
+                mock.patch("raid_nights.get", return_value={"id": 4}), \
+                mock.patch("raid_nights.bosses", return_value=bosses):
+            parts = self.cog._night_parts(old, self.cog._resolve_tier("Hyjal"))
+        self.assertEqual((parts[0]["killed_ids"], parts[0]["attempted_ids"]), ([1], [1, 3]))
+
+
 class ApiTests(ApiCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -127,6 +216,23 @@ class ApiTests(ApiCase):
             self.assertEqual(resp.status, 400, body)
         self.assertEqual((await self.client.get("/api/raid-summaries/1")).status, 404)
         self.assertEqual((await self.client.get("/api/raid-summaries/abc")).status, 404)
+        for body in ({"ids": ["900"]}, {"ids": "900"}, {"ids": ["900", "x"]}, {"ids": [str(i) for i in range(11)]}):
+            resp = await self.client.post("/api/raid-summaries/combine", json=body, headers=self.headers)
+            self.assertEqual(resp.status, 400, body)
+        resp = await self.client.post("/api/raid-summaries/combine", json={"ids": ["900", "1"]}, headers=self.headers)
+        self.assertEqual(resp.status, 404)
+
+    async def test_combine(self):
+        other = record("BBBBbbbb2222")
+        other["thread_id"] = 556
+        other["header_ctx"]["report_date"] = "2026-12-20"
+        self.summaries.store.set(950, **other)
+        self.summaries.combine_summaries = mock.AsyncMock(return_value={
+            "ok": True, "error": None, "message_id": 900, "thread_url": None, "deleted": [], "nights": 2})
+        resp = await self.client.post("/api/raid-summaries/combine", json={"ids": ["900", "950"]}, headers=self.headers)
+        self.assertEqual(resp.status, 200)
+        self.assertEqual((await resp.json())["id"], "900")
+        self.summaries.combine_summaries.assert_awaited_with([900, 950])
 
     async def test_switched_off(self):
         del self.cogs["RaidSummaryCog"]
@@ -136,7 +242,8 @@ class ApiTests(ApiCase):
     async def test_reviewers_are_refused(self):
         self.levels = {"reviewer"}
         for method, path in (("get", "/api/raid-summaries"), ("get", "/api/raid-summaries/900"),
-                             ("post", "/api/raid-summaries/900/loot"), ("put", "/api/raid-summaries/900/note")):
+                             ("post", "/api/raid-summaries/900/loot"), ("put", "/api/raid-summaries/900/note"),
+                             ("post", "/api/raid-summaries/combine")):
             resp = await getattr(self.client, method)(path, json={}, headers=self.headers)
             self.assertEqual(resp.status, 403, path)
 

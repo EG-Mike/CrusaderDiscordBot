@@ -537,7 +537,10 @@ set in the dashboard.
   players and bosses, can be renamed, and has its own layout page.
   Raid summaries page (started): posted summaries, their loot (add,
   replace by pasting the Gargul CSV, redraw the Discord post, flagged
-  when the post's item names are older than the lookup), note and media link, and the finished
+  when the post's item names are older than the lookup), note and media link,
+  combining the nights of a raid cleared over several (`combine_summaries`,
+  also behind `/raidsummary-merge-weeks`: per-night parts kept in the
+  record's `nights`, bosses counted once by `killed_ids`), and the finished
   raids waiting for a summary. Possible next: a preview of the summary,
   editing more of it, and loot statistics.
   Records page (done): per raid the fastest clear, first and fastest kill
