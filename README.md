@@ -314,6 +314,13 @@ Every poll carries the footer from `config.POLL_FOOTER`.
     player), "Add/Replace loot" (upload or paste the Gargul export), "Look
     up names" (after an item had no name), and the note and media link.
     Every change edits the summary in Discord, as its own buttons do.
+11. The **Records** page (moderators) shows what the summaries keep, per
+    raid: the fastest full clear, each boss's first and fastest kill, every
+    character's best parse per boss, the raid records (most damage,
+    healing, activity, ... and who set them) and the best buff uptimes,
+    each linked to its log. Records of raids that no longer count stay
+    under "Older raids". Switch on "Remove records" to take out a record
+    set by a broken log; the next summary starts it again.
 
 ## Commands
 

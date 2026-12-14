@@ -219,7 +219,7 @@ function LootDialog({ open, onClose, summaryId, onSaved, replacing }: {
         rows={8}
         spellCheck={false}
         placeholder="dateTime,character,itemID,offspec,id"
-        className="w-full rounded-lg border border-line bg-base px-3 py-2 font-mono text-2xs focus:border-gold/50 focus:outline-none"
+        className="input font-mono text-2xs"
       />
       {problem && <p className="mt-2 text-xs text-crimson">{problem}</p>}
     </Dialog>
@@ -266,7 +266,7 @@ function NoteCard({ detail, onSaved }: { detail: RaidSummaryDetail; onSaved: (d:
             onChange={(e) => setNote(e.target.value)}
             rows={3}
             placeholder="First kill of the new boss!"
-            className="w-full rounded-lg border border-line bg-base px-3 py-2 text-xs focus:border-gold/50 focus:outline-none"
+            className="input text-xs"
           />
           <div className="text-right text-2xs text-faint">{note.length}/{NOTE_MAX}</div>
         </div>
@@ -279,7 +279,7 @@ function NoteCard({ detail, onSaved }: { detail: RaidSummaryDetail; onSaved: (d:
             maxLength={300}
             onChange={(e) => setMedia(e.target.value)}
             placeholder="https://youtube.com/..."
-            className="h-9 w-full rounded-lg border border-line bg-base px-3 text-xs focus:border-gold/50 focus:outline-none"
+            className="input text-xs"
           />
         </div>
         <div className="flex justify-end">
