@@ -524,6 +524,8 @@ def suggest(night: dict) -> Tuple[Optional[str], str]:
     zone_id = night.get("zone_id")
     if not zone_id:
         return None, "Waiting for the first boss fight to know the raid."
+    if dungeon_only(night):
+        return None, "Dungeon content, not a raid."
     name = night.get("zone_name") or "This raid"
     if zone_id in {t["zone_id"] for t in raids.previous()}:
         return "alt", f"{name} is a previous raid."
@@ -613,9 +615,11 @@ def cut(info: dict) -> List[dict]:
     "kills" ({name: boss kills}), "bosses" ({encounter id: {"kills",
     "pulls"}})}]. Which raid a fight is in comes from
     raids.fight_zones (bosses by raid, trash by in-game map), so a piece's
-    end is its raid's last fight. Logs without boss fights have no pieces."""
+    end is its raid's last fight. Logs without boss fights have no pieces,
+    and dungeon fights none either (raids.is_dungeon)."""
     fights = sorted(info.get("fights") or [], key=lambda f: f.get("start_ms") or 0)
-    zones = raids.fight_zones(fights, info.get("zone_id"))
+    zones = {fight_id: zone_id for fight_id, zone_id in raids.fight_zones(fights, info.get("zone_id")).items()
+             if not raids.is_dungeon(zone_id)}
     names = {z["id"]: z["name"] for z in raids.encounter_zones().values()}
     if info.get("zone_id"):
         names.setdefault(info["zone_id"], info.get("zone_name"))
@@ -644,6 +648,12 @@ def cut(info: dict) -> List[dict]:
         piece["players"] = sorted(players.get(zone_id) or [])
         piece.setdefault("bosses", {})
     return sorted(found.values(), key=lambda p: p["start_ms"])
+
+
+def _has_dungeon_fights(info: dict) -> bool:
+    """Whether a log has fights of dungeon content (left out of its pieces)."""
+    fights = info.get("fights") or []
+    return any(raids.is_dungeon(z) for z in set(raids.fight_zones(fights, info.get("zone_id")).values()))
 
 
 def overlap(a: Iterable[str], b: Iterable[str]) -> float:
@@ -704,6 +714,20 @@ def _place(code: str, info: dict) -> dict:
     known = {p["zone_id"]: p for p in pieces(code)}
     touched: Set[int] = set()
     now = now_iso()
+    deleted = []
+    for zone_id, old in known.items():  # dungeon parts cut before they were left out
+        if raids.is_dungeon(zone_id):
+            db.execute("DELETE FROM raid_night_pieces WHERE site = ? AND code = ? AND zone_id = ?",
+                       (_site(), code, zone_id))
+            if old["night_id"] is not None and old["night_id"] != home_id:
+                gone = _after_report_left(old["night_id"])
+                if gone is not None:
+                    deleted.append(gone)
+                else:
+                    touched.add(old["night_id"])
+    if "fights" in info:
+        db.execute("UPDATE raid_night_reports SET other_content = ? WHERE site = ? AND code = ?",
+                   (1 if _has_dungeon_fights(info) else 0, _site(), code))
     for piece in cut(info):
         values = (piece["zone_name"], piece["start_ms"], piece["end_ms"], piece["fights"],
                   json.dumps(piece["players"]), json.dumps(piece["kills"], sort_keys=True),
@@ -721,7 +745,6 @@ def _place(code: str, info: dict) -> dict:
                    (_site(), code, piece["zone_id"], night_id) + values)
         touched.add(night_id)
         log.info("Raid log %s: %s placed on raid night %s", code, piece["zone_name"], night_id)
-    deleted = []
     new_home = _rehome(code)
     if new_home is not None and new_home != home_id:
         touched.add(new_home)
@@ -811,11 +834,24 @@ def update_report(code: str, info: dict) -> dict:
 def summary_ref(code: str, zone_id: Optional[int]) -> str:
     """What a raid summary of `zone_id` reads from log `code`: the log's
     part of that raid (wcl_client.part_ref) when the log covers several
-    raids, else the whole log."""
+    raids or dungeon content too (left out of its pieces), else the whole
+    log."""
     zones = {p["zone_id"] for p in pieces(code)}
-    if zone_id and len(zones) > 1 and int(zone_id) in zones:
+    report = find_report(code)
+    other = bool(report and report.get("other_content"))
+    if zone_id and (len(zones) > 1 or other) and int(zone_id) in zones:
         return wcl_client.part_ref(code, zone_id)
     return code
+
+
+def dungeon_only(night: dict) -> bool:
+    """A night holding nothing but dungeon content (raids.is_dungeon): no
+    raid part of any log, and its logs' zone a dungeon. It isn't posted in
+    the raid-log channel, tagged or finished as a raid."""
+    if any(r.get("piece") for r in night.get("reports") or []):
+        return False
+    zone_id = night.get("zone_id")
+    return bool(zone_id) and raids.is_dungeon(zone_id)
 
 
 def night_of_ref(ref: str) -> Optional[int]:

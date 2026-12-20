@@ -445,10 +445,16 @@ class RaidLogsCog(commands.Cog):
     async def show(self, night_id: int):
         """Posts or updates the night's message (when the channel is set).
         A message posted before the current message style is edited into
-        it in place."""
+        it in place. A night of only dungeon content isn't posted (its
+        message is deleted when it turns out to be one)."""
         night = raid_nights.get(night_id)
         channel = self._channel()
         if night is None or channel is None:
+            return
+        if raid_nights.dungeon_only(night):  # e.g. a logger left running into a dungeon
+            if night.get("message_id"):
+                await self._delete_message(night)
+                raid_nights.set_message(night_id, None, None)
             return
         view = await self.build_message(night)
         if night["message_id"] and night["channel_id"] == channel.id:

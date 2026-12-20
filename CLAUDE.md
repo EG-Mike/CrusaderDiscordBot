@@ -218,6 +218,12 @@ version or raid tier is a configuration change.
   the log is on other nights too); the log's own night follows its first
   piece. Move/remove act on a log's piece on a given night (`from_night`);
   a removed piece keeps `night_id` NULL so it isn't placed again.
+  Dungeon content (`raids.is_dungeon`: 5-player or "Dungeon" difficulty
+  zones; `RAID_LOG_SKIP_DUNGEONS`) is never cut into pieces, a log with
+  some is summarised by its part reference (`other_content`), and a night
+  of only dungeon content (`dungeon_only`) isn't posted, tagged or
+  suggested; loggers that keep running (the Archon app's autolog) log
+  dungeons after the raid.
   Finishing stores who was in the boss kills (`raid_night_players`: per
   name the most kills in any of the night's pieces), so attendance never
   asks WarcraftLogs again. Main and alt nights

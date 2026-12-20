@@ -813,7 +813,14 @@ WarcraftLogs again. Everything is also on the dashboard's **Raid nights** and
    or alt raid is then finished ("Finish raids when they're over"). If the
    raid carries on later that day, its logs are read again once it's over
    again. A logger left running keeps a log going, so the time below stays
-   the fallback.
+   the fallback. Dungeons are left out ("Leave dungeons out", on by
+   default): a log that runs on into a dungeon after the raid (the Archon
+   app's autolog doesn't stop on its own) makes no raid night of it, the
+   raid ends at its last raid fight and its summary leaves the dungeon out;
+   a log of only dungeon content isn't posted in the raid-log channel (if
+   it turns into a raid later, it is). Dungeons are the zones WarcraftLogs
+   lists for 5 players or with a dungeon difficulty, e.g. "Dungeons" on
+   Forever.
 6. **Finishing**: Finish raid, when it's over (above), or at the latest at
    "Finish raids automatically at" (04:00) in the guild's time zone
    (Settings, Guild, Time zone). A time before 12:00 means the next
