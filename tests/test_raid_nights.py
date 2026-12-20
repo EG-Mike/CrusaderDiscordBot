@@ -320,9 +320,14 @@ def evening_log(team, *, onyxia=True, hyjal_until=None, owner="Eggmike"):
             "end_ms": end, "fights": fights}
 
 
+DUNGEONS, DUNGEON_BOSS = 3000, 3100
+
+
 def store_raids():
     db.connection()  # the zones go in the database, not the in-memory fallback
     raids.store_zones([
+            {"id": DUNGEONS, "name": "Dungeons", "encounters": [{"id": DUNGEON_BOSS, "name": "Dungeon boss"}],
+             "difficulties": [{"id": 10, "name": "Dungeon", "sizes": [5]}]},
             {"id": ONYXIA, "name": "Onyxia's Lair", "encounters": [{"id": ONYXIA_BOSS, "name": "Onyxia"}]},
             {"id": HYJAL, "name": "Hyjal Summit", "encounters": [{"id": WINTERCHILL, "name": "Rage Winterchill"},
                                                                  {"id": ANETHERON, "name": "Anetheron"}]}])
@@ -469,6 +474,63 @@ class PieceTests(Scoped):
         self.assertEqual(raid_attendance.evening_excusals(evenings)[tonight["id"]], {})
 
 
+def dungeon_fights(start_min, team=("P00", "P01", "P02", "P03", "P04")):
+    """A dungeon run after the raid: trash and a boss on the dungeon's map."""
+    return [fight(0, start_min, [], kill=None, map_id=36), fight(DUNGEON_BOSS, start_min + 10, team, map_id=36)]
+
+
+class DungeonTests(Scoped):
+    """A logger left running after the raid (an autolog) logs a dungeon too."""
+
+    def setUp(self):
+        super().setUp()
+        store_raids()
+
+    def test_is_dungeon(self):
+        self.assertTrue(raids.is_dungeon(DUNGEONS))
+        self.assertFalse(raids.is_dungeon(HYJAL))
+        self.assertFalse(raids.is_dungeon(None))
+        self.assertFalse(raids.is_dungeon(4242))  # unknown zone
+        with mock.patch.object(config, "RAID_ZONE_IDS", [DUNGEONS]):
+            self.assertFalse(raids.is_dungeon(DUNGEONS))  # a counted raid never is
+        with mock.patch.object(config, "RAID_LOG_SKIP_DUNGEONS", False):
+            self.assertFalse(raids.is_dungeon(DUNGEONS))
+
+    def test_a_raid_log_going_on_into_a_dungeon(self):
+        log = evening_log(TEAM_A, onyxia=False, hyjal_until=100)
+        log["fights"] += dungeon_fights(130)
+        log["end_ms"] = EVENING + 145 * MINUTE
+        self.assertEqual([p["zone_name"] for p in raid_nights.cut(log)], ["Hyjal Summit"])
+        night, _ = raid_nights.add_report("AAAAaaaa1111", info=log)
+        self.assertEqual(len(raid_nights.recent()), 1)  # no night for the dungeon
+        self.assertEqual(raid_nights.last_activity_ms(night), EVENING + 100 * MINUTE)  # the raid's end
+        self.assertEqual(raid_nights.summary_ref("AAAAaaaa1111", HYJAL), "AAAAaaaa1111:1002")  # raid fights only
+
+    def test_a_dungeon_part_cut_before_is_removed(self):
+        log = evening_log(TEAM_A, onyxia=False, hyjal_until=100)
+        log["fights"] += dungeon_fights(130)
+        with mock.patch.object(config, "RAID_LOG_SKIP_DUNGEONS", False):
+            raid_nights.add_report("AAAAaaaa1111", info=log)
+        self.assertEqual(len(raid_nights.recent()), 2)
+        dungeon = next(n for n in raid_nights.recent() if n["zone_id"] == DUNGEONS)
+        result = raid_nights.update_report("AAAAaaaa1111", log)
+        self.assertEqual([n["id"] for n in result["deleted"]], [dungeon["id"]])
+        self.assertEqual([n["zone_id"] for n in raid_nights.recent()], [HYJAL])
+
+    def test_a_dungeon_only_log(self):
+        log = {"title": "Dungeons", "owner": "Eggmike", "zone_id": DUNGEONS, "zone_name": "Dungeons",
+               "start_ms": EVENING, "end_ms": EVENING + 20 * MINUTE, "fights": dungeon_fights(0)}
+        night, _ = raid_nights.add_report("DDDDdddd4444", info=log)
+        self.assertTrue(raid_nights.dungeon_only(night))
+        self.assertEqual(raid_nights.suggest(night)[0], None)
+        # it turns into a raid later: a raid night after all
+        log["fights"] += [fight(WINTERCHILL, 60, TEAM_A, map_id=2981)]
+        raid_nights.update_report("DDDDdddd4444", log)
+        night = raid_nights.require(night["id"])
+        self.assertFalse(raid_nights.dungeon_only(night))
+        self.assertEqual(night["zone_id"], HYJAL)
+
+
 class FakeWcl:
     client_id = client_secret = "x"
 
@@ -598,6 +660,30 @@ class CogTests(Scoped, unittest.IsolatedAsyncioTestCase):
             for night in hyjal:
                 self.assertEqual(raid_nights.get(night["id"])["status"], "processed")
                 self.assertEqual(len(raid_nights.players(night["id"])), 20)
+
+    async def test_dungeon_only_nights_are_not_posted(self):
+        store_raids()
+        sent, deleted = [], []
+
+        async def send(content=None, **kwargs):
+            sent.append(content)
+            return SimpleNamespace(id=len(sent))
+
+        channel = SimpleNamespace(id=77, send=send, get_partial_message=lambda i: SimpleNamespace(
+            edit=mock.AsyncMock(), delete=mock.AsyncMock(side_effect=lambda: deleted.append(i))))
+        self.bot.get_channel = lambda i: channel if i == 77 else None
+        self.cog.repost_channel_id = 77
+        self.wcl.logs["DDDDdddd4444"] = {"title": "Dungeons", "owner": "Eggmike", "zone_id": DUNGEONS,
+                                         "zone_name": "Dungeons", "start_ms": EVENING, "end_ms": EVENING + 20 * MINUTE,
+                                         "fights": dungeon_fights(0)}
+        await self.cog.ingest(["DDDDdddd4444"], seen_at=datetime.now(timezone.utc))
+        self.assertEqual(sent, [])
+        # a night posted before it turned out to be a dungeon loses its message
+        night = raid_nights.find_report("DDDDdddd4444")["night_id"]
+        raid_nights.set_message(night, 77, 5)
+        await self.cog.show(night)
+        self.assertEqual(deleted, [5])
+        self.assertIsNone(raid_nights.get(night)["message_id"])
 
     async def test_after_the_raid(self):
         sent = []

@@ -302,6 +302,10 @@ CATALOG: Dict[str, Entry] = {
         "raid. Each part joins the raid night of that raid and day it shares at least this share of players "
         "with; otherwise it gets a raid night of its own.",
         unit="%", advanced=True),
+    "RAID_LOG_SKIP_DUNGEONS": Entry(
+        "raid_logs", "Leave dungeons out",
+        "Dungeon runs in a log (for example when a logger keeps logging after the raid) don't become a raid "
+        "night and aren't posted; the raid in the same log still is, ending at its last raid fight."),
 
     "RAID_MAIN_DAYS": Entry(
         "raid_logs", "Main raid days",

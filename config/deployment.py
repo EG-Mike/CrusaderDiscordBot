@@ -735,6 +735,13 @@ RAID_LOG_DUPLICATE_WINDOW_MINUTES = 20
 # starts a night of its own.
 RAID_LOG_SAME_RAID_OVERLAP = 50
 
+# Leave dungeon content out of the raid logs (raids.is_dungeon: a zone
+# WarcraftLogs lists for 5 players or with a "Dungeon"/"Mythic+" difficulty,
+# e.g. Forever's "Dungeons" zone). Loggers that keep logging after the raid
+# (the Archon app's autolog) then don't make a raid night of the dungeons
+# run afterwards, and a raid's end and summary leave them out.
+RAID_LOG_SKIP_DUNGEONS = True
+
 # When the main raids are: weekdays ("mon".."sun") and the window their
 # first log starts in ("HH:MM", GUILD_TIMEZONE). A night of a current raid
 # (RAID_ZONE_IDS) on such a day and time is suggested as Main raid, one at

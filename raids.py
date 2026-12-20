@@ -192,6 +192,32 @@ def for_zone(zone_id) -> Optional[dict]:
     return next((t for t in all_tiers() if t["zone_id"] == zone_id), None)
 
 
+DUNGEON_DIFFICULTIES = ("dungeon", "mythic+", "keystone")
+
+
+def is_dungeon(zone_id) -> bool:
+    """Whether a zone is dungeon content the raid logs leave out
+    (RAID_LOG_SKIP_DUNGEONS): a zone WarcraftLogs lists only for groups of
+    5, or whose every difficulty is a dungeon one (Forever's "Dungeons").
+    A raid that counts (RAID_ZONE_IDS / RAID_PREVIOUS_ZONE_IDS) never is."""
+    if not getattr(config, "RAID_LOG_SKIP_DUNGEONS", True):
+        return False
+    try:
+        zone_id = int(zone_id)
+    except (TypeError, ValueError):
+        return False
+    if zone_id in _ids(config.RAID_ZONE_IDS) + _ids(config.RAID_PREVIOUS_ZONE_IDS):
+        return False
+    z = zone(zone_id)
+    if z is None:
+        return False
+    names = [str(d.get("name") or "").lower() for d in z.get("difficulties") or []]
+    if names and all(any(word in name for word in DUNGEON_DIFFICULTIES) for name in names):
+        return True
+    sizes = zone_sizes(z)
+    return bool(sizes) and sizes[-1] <= 5
+
+
 def encounter_zones() -> Dict[int, dict]:
     """{boss encounter id: {"id", "name"} of its raid}, so the fights of one
     log can be split per raid. A boss listed in several zones goes to a
